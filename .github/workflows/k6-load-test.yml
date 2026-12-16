@@ -86,7 +86,7 @@ jobs:
       # Upload Results Artifacts
       # -----------------------------------------------------------------
       - name: 5. Upload Load Test Reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: k6-diagnostic-results
           path: |

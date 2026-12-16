@@ -138,7 +138,7 @@ jobs:
       # -------------------------------------------------------------
       - name: 10. Upload All Test Artifacts (Excel, HTML, Logs, Screenshots)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aegis-appium-test-results-build-${{ github.run_number }}
           path: |

@@ -245,7 +245,7 @@ jobs:
           EOF
 
       - name: Upload Security Audit Deliverables
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: aegis-backend-security-audit-report
           path: |
