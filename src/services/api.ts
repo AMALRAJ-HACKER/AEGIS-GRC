@@ -469,6 +469,14 @@ export async function uploadEvidence(
 
   const path = `${orgId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
   const body: any = file.blob ?? file.uri;
+  // Fingerprint the exact bytes uploaded, so the file can be checked later.
+  let sha256: string | null = null;
+  if (file.blob && typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', await file.blob.arrayBuffer());
+      sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch { /* hashing is best-effort */ }
+  }
   const contentType = file.mimeType || 'application/octet-stream';
   const { error: upErr } = await supabase.storage.from('evidence').upload(path, body, {
     contentType,
@@ -481,6 +489,7 @@ export async function uploadEvidence(
     organization_id: orgId, title: meta.title, description: meta.description ?? null,
     type: file.name.split('.').pop()?.toLowerCase() ?? null, file_path: path, file_size: file.size ?? null,
     mime_type: file.mimeType ?? null, expiry_date: meta.expiry || null, owner_id: userId,
+    ...(sha256 ? { sha256_hash: sha256 } : {}),
   }).select().single();
   if (error) throw error;
 

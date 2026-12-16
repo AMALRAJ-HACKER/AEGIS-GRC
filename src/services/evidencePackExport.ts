@@ -56,7 +56,11 @@ export async function exportFrameworkEvidencePack(params: {
     URL.revokeObjectURL(url);
   } else {
     const html = buildEvidencePackHtml(pack);
-    const printWin = window.open('', '_blank', 'noopener,noreferrer');
+    // No 'noopener' feature: with it window.open returns null and the print view never opens.
+    const printWin = window.open('', '_blank');
+    if (printWin) {
+      try { printWin.opener = null; } catch { /* ignore */ }
+    }
     if (printWin) {
       printWin.document.open();
       printWin.document.write(html);

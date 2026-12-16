@@ -13,6 +13,7 @@ import { TabIndicator } from '@/components/motion/TabIndicator';
 import { ExpandingActionButton } from '@/components/motion/ExpandingActionButton';
 import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { downloadCsv } from '@/lib/format';
+import { AuditReportCard } from '@/components/reports/AuditReportCard';
 
 type ReportType = 'Compliance Health' | 'Control Status Summary' | 'Evidence Coverage' | 'Risk Summary' | 'Task Progress';
 
@@ -356,10 +357,12 @@ export function ReportsPage() {
         </Card>
       )}
 
+      <AuditReportCard frameworks={activatedFrameworks} />
+
       {/* Framework Evidence Pack Export (§7) */}
       <Card>
         <CardHeader
-          title="Export Evidence Pack"
+          title="Automated evidence pack"
           subtitle="Auditor package per framework with automated check results, rule versions, SHA-256 hashes, verification guide, and manual controls (secrets excluded)."
           action={<FileCheck2 size={18} stroke="currentColor" className="text-accent" />}
         />

@@ -13,7 +13,7 @@ import { ExpandingActionButton } from '@/components/motion/ExpandingActionButton
 import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { fetchControls, fetchFrameworkStats } from '@/services/api';
-import { exportFrameworkEvidencePack } from '@/services/evidencePackExport';
+import { exportAuditReport } from '@/services/auditReport';
 import { READINESS_LABEL, READINESS_TONE, type Readiness } from '@/lib/readiness';
 import { isAnalyst } from '@/lib/permissions';
 import { ScopeModal } from '@/components/frameworks/ScopeModal';
@@ -44,6 +44,7 @@ export function ControlsPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [sortBy, setSortBy] = useState<SortBy>('code');
   const [packBusy, setPackBusy] = useState(false);
+  const [packError, setPackError] = useState<string | null>(null);
   const [scopeOpen, setScopeOpen] = useState(false);
   const role = orgCtx?.role ?? 'staff';
 
@@ -179,7 +180,13 @@ export function ControlsPage() {
     if (!orgId || !frameworkId || packBusy) return;
     setPackBusy(true);
     try {
-      await exportFrameworkEvidencePack({ orgId, orgName, frameworkId, format: 'pdf' });
+      setPackError(null);
+      await exportAuditReport({
+        orgId, orgName, frameworkId, format: 'html',
+        generatedBy: (orgCtx?.profile as any)?.full_name || (orgCtx?.profile as any)?.email || 'Unknown user',
+      });
+    } catch (e: any) {
+      setPackError(e?.message || 'Could not build the report.');
     } finally {
       setPackBusy(false);
     }
@@ -213,7 +220,7 @@ export function ControlsPage() {
           )}
           <ExpandingActionButton
             icon={<Download size={15} stroke="currentColor" />}
-            label="Evidence Pack"
+            label="Auditor report"
             primary
             disabled={packBusy}
             onClick={exportPack}
@@ -225,6 +232,10 @@ export function ControlsPage() {
           />
         </div>
       </div>
+
+      {packError && (
+        <div role="alert" className="rounded-lg border border-crimson/30 bg-crimson-light px-3.5 py-2.5 text-xs text-crimson">{packError}</div>
+      )}
 
       <TabIndicator<Filter>
         tabs={[
