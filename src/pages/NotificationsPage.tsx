@@ -35,6 +35,8 @@ const ICONS: Record<string, typeof Bell> = {
 
 const RESOURCE_ROUTES: Record<string, string> = {
   task: 'tasks',
+  incident: 'incidents',
+  privacy_request: 'privacy-requests',
   risk: 'risks',
   evidence: 'evidence',
   framework: 'frameworks',

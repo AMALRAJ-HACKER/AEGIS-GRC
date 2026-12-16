@@ -19,8 +19,7 @@ import {
   Search,
   LogOut,
   ChevronRight,
-  Radar,
-} from 'lucide-react';
+  Radar, Siren, UserCheck } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { fetchNotifications } from '@/services/api';
@@ -50,6 +49,8 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/frameworks', label: 'Frameworks', icon: ShieldCheck },
       { to: '/controls', label: 'Controls', icon: ListChecks },
       { to: '/risks', label: 'Risk Register', icon: AlertTriangle },
+      { to: '/incidents', label: 'Incidents', icon: Siren },
+      { to: '/privacy-requests', label: 'Privacy Requests', icon: UserCheck },
       { to: '/reports', label: 'Audits & Reports', icon: ClipboardCheck },
     ],
   },
