@@ -29,7 +29,7 @@ export function EvidenceUploadPage() {
       const { supabase } = await import('@/lib/supabase');
       const { data } = await supabase
         .from('compliance_assessments')
-        .select('id, status, framework_controls(control_id, title, framework_id, retired_at, frameworks(name))')
+        .select('id, status, framework_controls(*, frameworks(name))')
         .eq('organization_id', orgId);
       return (data ?? []).filter((a: any) => !a.framework_controls?.retired_at);
     },

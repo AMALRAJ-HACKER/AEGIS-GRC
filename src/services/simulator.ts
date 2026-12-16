@@ -85,7 +85,7 @@ export interface TwinResult {
 }
 
 const CONTROL_SELECT =
-  'id,status,owner_id,framework_controls(control_id,title,framework_id,retired_at,frameworks(id,name))';
+  'id,status,owner_id,framework_controls(*,frameworks(id,name))';
 
 const frameworkOf = (raw: any) => {
   const fc = Array.isArray(raw) ? raw[0] : raw;
@@ -170,7 +170,7 @@ export async function fetchTwinSnapshot(orgId: string): Promise<TwinSnapshot> {
       .eq('organization_id', orgId),
     supabase
       .from('frameworks')
-      .select('id,name,framework_controls(id,retired_at)')
+      .select('id,name,framework_controls(*)')
       .order('name'),
   ]);
   if (aErr) throw aErr;

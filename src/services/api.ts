@@ -18,6 +18,15 @@ export interface FrameworkStat {
   score: number; activated: boolean; lastAssessed: string | null;
 }
 
+/**
+ * Postgres "undefined column/table": the database is behind this build
+ * (migration 0023 not applied yet). Callers retry with the pre-0023 columns
+ * so the app keeps working until the migration runs.
+ */
+function isSchemaBehind(error: any): boolean {
+  return ['42703', '42P01', 'PGRST204', 'PGRST205'].includes(error?.code);
+}
+
 /** Evidence linked to the org's control assessments, keyed by assessment id. */
 async function fetchEvidenceByAssessment(orgId: string): Promise<Map<string, EvidenceLite[]>> {
   const { data, error } = await supabase
@@ -36,7 +45,8 @@ async function fetchEvidenceByAssessment(orgId: string): Promise<Map<string, Evi
 }
 
 export async function fetchFrameworkCatalog() {
-  const { data, error } = await supabase.from('frameworks').select('*, framework_controls(id, retired_at)').order('category');
+  let { data, error } = await supabase.from('frameworks').select('*, framework_controls(id, retired_at)').order('category');
+  if (isSchemaBehind(error)) ({ data, error } = await supabase.from('frameworks').select('*, framework_controls(id)').order('category'));
   if (error) throw error;
   return (data ?? []).map((f: any) => ({
     ...f,
@@ -48,14 +58,17 @@ export async function fetchFrameworkCatalog() {
 
 /** Every framework with the org's readiness stats (activated = has assessments). */
 export async function fetchFrameworkStats(orgId: string): Promise<FrameworkStat[]> {
-  const [{ data: frameworks, error: fErr }, { data: assessments, error: aErr }, evidenceByAssessment] = await Promise.all([
+  const loadAssessments = (cols: string) =>
+    supabase.from('compliance_assessments').select(cols).eq('organization_id', orgId);
+  const [{ data: frameworks, error: fErr }, first, evidenceByAssessment] = await Promise.all([
     supabase.from('frameworks').select('*').order('category'),
-    supabase
-      .from('compliance_assessments')
-      .select('id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at)')
-      .eq('organization_id', orgId),
+    loadAssessments('id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at)'),
     fetchEvidenceByAssessment(orgId),
   ]);
+  let { data: assessments, error: aErr } = first as { data: any[] | null; error: any };
+  if (isSchemaBehind(aErr)) {
+    ({ data: assessments, error: aErr } = (await loadAssessments('id, status, control_id, updated_at, framework_controls!inner(framework_id)')) as any);
+  }
   if (fErr) throw fErr;
   if (aErr) throw aErr;
 
@@ -84,7 +97,7 @@ export async function fetchFrameworkStats(orgId: string): Promise<FrameworkStat[
  * control, then re-apply any scope the org saved before.
  */
 export async function activateFramework(orgId: string, frameworkId: string) {
-  const { data: controls, error } = await supabase.from('framework_controls').select('id, retired_at').eq('framework_id', frameworkId);
+  const { data: controls, error } = await supabase.from('framework_controls').select('*').eq('framework_id', frameworkId);
   if (error) throw error;
   const live = (controls ?? []).filter((c: any) => !c.retired_at);
   if (!live.length) return 0;
@@ -93,6 +106,7 @@ export async function activateFramework(orgId: string, frameworkId: string) {
   if (insErr) throw insErr;
   const { data: scope } = await supabase
     .from('framework_scopes').select('answers').eq('organization_id', orgId).eq('framework_id', frameworkId).maybeSingle();
+  // (framework_scopes is missing before migration 0023: the error is ignored and nothing is re-applied.)
   if (scope?.answers && Object.keys(scope.answers).length) await saveFrameworkScope(orgId, frameworkId, scope.answers);
   return live.length;
 }
@@ -108,8 +122,8 @@ export async function fetchFrameworkScope(orgId: string, frameworkId: string) {
     supabase.from('framework_scope_questions').select('key, question, help, sort').eq('framework_id', frameworkId).order('sort'),
     supabase.from('framework_scopes').select('answers, updated_at').eq('organization_id', orgId).eq('framework_id', frameworkId).maybeSingle(),
   ]);
-  if (qErr) throw qErr;
-  if (sErr) throw sErr;
+  if (qErr && !isSchemaBehind(qErr)) throw qErr;
+  if (sErr && !isSchemaBehind(sErr)) throw sErr;
   return {
     questions: (questions ?? []) as ScopeQuestion[],
     answers: ((scope?.answers ?? {}) as Record<string, boolean>),

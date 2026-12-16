@@ -278,7 +278,7 @@ export async function rejectAgentAction(actionId: string, reason?: string) {
 async function loadAssessments(orgId: string) {
   const { data, error } = await supabase
     .from('compliance_assessments')
-    .select('id,status,owner_id,framework_controls(control_id,title,description,implementation_guidance,framework_id,retired_at,frameworks(name))')
+    .select('id,status,owner_id,framework_controls(*,frameworks(name))')
     .eq('organization_id', orgId);
   if (error) throw error;
   // Retired controls were superseded (migration 0023); their work moved to the replacement.
