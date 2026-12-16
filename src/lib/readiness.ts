@@ -3,7 +3,9 @@
 // A control counts towards the score only when it is VERIFIED:
 //   status is "implemented" AND it is backed by proof — at least one linked
 //   evidence item that is not rejected or expired, or automated checks that
-//   are all passing.
+//   are all passing. For controls checks only partly cover
+//   (automationCoverage "partial", e.g. DPDP s.8(5)) passing checks are
+//   supporting evidence, not proof: a linked document is still required.
 // "Not applicable" controls are excluded from the denominator. A control
 // marked implemented without proof is reported as "needs evidence", never
 // as compliant: an auditor would not accept it either.
@@ -24,6 +26,8 @@ export type Readiness =
 export interface ReadinessInput {
   status: string;
   automatedStatus?: 'passing' | 'failing' | 'partial' | null;
+  /** 'partial' when automated checks can only support, not prove, the control. */
+  automationCoverage?: 'full' | 'partial' | null;
   evidence: EvidenceLite[];
 }
 
@@ -41,7 +45,8 @@ export function controlReadiness(c: ReadinessInput, today: Date = new Date()): R
   if (c.status === 'not_applicable') return 'not_applicable';
   if (c.status === 'non_compliant' || c.automatedStatus === 'failing') return 'failing';
   if (c.status === 'implemented') {
-    const hasProof = c.automatedStatus === 'passing' || c.evidence.some((e) => isEvidenceCurrent(e, today));
+    const automationProves = c.automatedStatus === 'passing' && c.automationCoverage !== 'partial';
+    const hasProof = automationProves || c.evidence.some((e) => isEvidenceCurrent(e, today));
     return hasProof ? 'verified' : 'needs_evidence';
   }
   if (c.status === 'not_started') return 'not_started';

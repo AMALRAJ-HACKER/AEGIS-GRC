@@ -25,6 +25,10 @@ describe('controlReadiness', () => {
     expect(controlReadiness({ status: 'implemented', evidence: [{ status: 'approved' }] }, today)).toBe('verified');
     expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', evidence: [] }, today)).toBe('verified');
   });
+  it('does not treat passing checks as proof for partial-coverage controls', () => {
+    expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', automationCoverage: 'partial', evidence: [] }, today)).toBe('needs_evidence');
+    expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', automationCoverage: 'partial', evidence: [{ status: 'pending' }] }, today)).toBe('verified');
+  });
   it('flags failing automation even when marked implemented', () => {
     expect(controlReadiness({ status: 'implemented', automatedStatus: 'failing', evidence: [{ status: 'approved' }] }, today)).toBe('failing');
     expect(controlReadiness({ status: 'non_compliant', evidence: [] }, today)).toBe('failing');

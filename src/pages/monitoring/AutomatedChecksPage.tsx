@@ -45,7 +45,11 @@ const RESULT_RANK = { fail: 0, unknown: 1, pass: 2 } as const;
 function coverage() {
   const all = [...DOMAIN_CHECKS, ...GITHUB_SECURITY_CHECKS];
   const set = (k: 'soc2' | 'iso27001' | 'india') => new Set(all.flatMap((c) => [...(c.frameworks?.[k] ?? [])]));
-  return { checks: all.length, soc2: set('soc2').size, iso: set('iso27001').size, india: set('india').size };
+  const india = [...set('india')];
+  return {
+    checks: all.length, soc2: set('soc2').size, iso: set('iso27001').size,
+    dpdp: india.filter((l) => l.startsWith('DPDP')).length, certin: india.filter((l) => l.startsWith('CERT-In')).length,
+  };
 }
 
 function useCopy() {
@@ -150,20 +154,21 @@ export function AutomatedChecksPage() {
           <h1 className="font-display text-2xl font-medium tracking-tight text-navy sm:text-3xl">Automated Checks</h1>
           <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
             Scan a domain or a GitHub repository in seconds. Each result is saved as tamper-evident evidence, mapped to SOC 2,
-            ISO 27001 and DPDP, and comes with a fix. For some GitHub checks AEGIS can open the fix as a pull request.
+            ISO 27001, DPDP and CERT-In, and comes with a fix. For some GitHub checks AEGIS can open the fix as a pull request.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
           <Badge label={`${cov.checks} checks`} tone="info" />
           <Badge label={`${cov.soc2} SOC 2 controls`} tone="default" />
           <Badge label={`${cov.iso} ISO 27001 controls`} tone="default" />
-          <Badge label="DPDP §8(5)" tone="default" />
+          <Badge label={`${cov.dpdp} DPDP controls`} tone="default" />
+          <Badge label={`${cov.certin} CERT-In control${cov.certin === 1 ? '' : 's'}`} tone="default" />
         </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Domain scan" subtitle="No setup. HTTPS, HSTS, security headers, SPF, DMARC, DNSSEC, security.txt, exposed files." />
+          <CardHeader title="Domain scan" subtitle="No setup. HTTPS, HSTS, security headers, SPF, DMARC, DNSSEC, security.txt, exposed files, server clock." />
           <CardBody>
             <form onSubmit={submitDomain} className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="flex-1">

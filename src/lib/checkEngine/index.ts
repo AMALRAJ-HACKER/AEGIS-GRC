@@ -8,3 +8,4 @@ export * from './drift';
 export * from './presentation';
 export * from './githubSecurity';
 export * from './catalog';
+export * from './crosswalk';

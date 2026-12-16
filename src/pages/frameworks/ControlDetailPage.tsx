@@ -35,6 +35,7 @@ import {
   checkMetadata,
   hasFetchError,
   isAutomatedEvidence,
+  crosswalkRationale,
 } from '@/lib/checkEngine';
 import { cleanTaskText } from '@/lib/taskMessages';
 import { supabase } from '@/lib/supabase';
@@ -400,7 +401,11 @@ export function ControlDetailPage() {
         <Card>
           <CardHeader
             title={`Automated Checks (${registeredChecks.length})`}
-            subtitle="All recent checks passing moves this control to Implemented; any failure moves it to Needs review and opens a task. Statuses set by a person to Needs review, Non-compliant or Not applicable are never overridden."
+            subtitle={
+              control.automationCoverage === 'partial'
+                ? 'These checks cover part of this control. They are saved as supporting evidence and a failure moves it to Needs review and opens a task, but they never mark it Implemented — that takes your decision and a linked document covering the rest.'
+                : 'All recent checks passing moves this control to Implemented; any failure moves it to Needs review and opens a task. Statuses set by a person to Needs review, Non-compliant or Not applicable are never overridden.'
+            }
             action={
               <Link
                 to="/checks"
@@ -441,6 +446,12 @@ export function ControlDetailPage() {
                   <p className="text-xs text-ink-secondary">
                     {summary?.reason ?? 'Run a scan in Automated Checks to evaluate this control.'}
                   </p>
+                  {crosswalkRationale(chk.id, control.controlCode) && (
+                    <p className="text-xs text-ink-muted">
+                      <span className="font-semibold text-navy">Why it counts here: </span>
+                      {crosswalkRationale(chk.id, control.controlCode)}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-ink-muted">
                     <span>{summary?.metadata ?? checkMetadata(chk.source)}</span>
                     {latest && (

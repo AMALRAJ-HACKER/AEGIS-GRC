@@ -62,12 +62,17 @@ export async function fetchFrameworkStats(orgId: string): Promise<FrameworkStat[
     supabase.from('compliance_assessments').select(cols).eq('organization_id', orgId);
   const [{ data: frameworks, error: fErr }, first, evidenceByAssessment] = await Promise.all([
     supabase.from('frameworks').select('*').order('category'),
-    loadAssessments('id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at)'),
+    loadAssessments('id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at, automation_coverage)'),
     fetchEvidenceByAssessment(orgId),
   ]);
   let { data: assessments, error: aErr } = first as { data: any[] | null; error: any };
-  if (isSchemaBehind(aErr)) {
-    ({ data: assessments, error: aErr } = (await loadAssessments('id, status, control_id, updated_at, framework_controls!inner(framework_id)')) as any);
+  // Older databases: without 0024 (automation_coverage), then without 0023 (retired_at).
+  for (const cols of [
+    'id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at)',
+    'id, status, control_id, updated_at, framework_controls!inner(framework_id)',
+  ]) {
+    if (!isSchemaBehind(aErr)) break;
+    ({ data: assessments, error: aErr } = (await loadAssessments(cols)) as any);
   }
   if (fErr) throw fErr;
   if (aErr) throw aErr;
@@ -78,7 +83,11 @@ export async function fetchFrameworkStats(orgId: string): Promise<FrameworkStat[
     );
     const count = (s: string) => mine.filter((a: any) => a.status === s).length;
     const r = summarizeReadiness(
-      mine.map((a: any) => ({ status: a.status, automatedStatus: a.automated_status, evidence: evidenceByAssessment.get(a.id) ?? [] })),
+      mine.map((a: any) => ({
+        status: a.status, automatedStatus: a.automated_status,
+        automationCoverage: a.framework_controls?.automation_coverage ?? null,
+        evidence: evidenceByAssessment.get(a.id) ?? [],
+      })),
     );
     const last = mine.map((a: any) => a.updated_at).filter(Boolean).sort().pop() ?? null;
     return {
@@ -153,6 +162,8 @@ export interface ControlRow {
   /** What an auditor expects to see (migration 0023). */
   evidenceGuidance: string | null; reviewFrequency: string | null;
   applicabilityKey: string | null; naReason: string | null;
+  /** 'partial': automated checks support this control but cannot prove it alone (migration 0024). */
+  automationCoverage: 'full' | 'partial' | null;
   readiness: Readiness;
 }
 
@@ -190,7 +201,8 @@ export async function fetchControls(orgId: string, frameworkId: string) {
         statusSetBy: a?.status_set_by === 'automation' ? 'automation' : a?.status_set_by === 'scope' ? 'scope' : 'manual',
         evidenceGuidance: c.evidence_guidance ?? null, reviewFrequency: c.review_frequency ?? null,
         applicabilityKey: c.applicability_key ?? null, naReason: a?.na_reason ?? null,
-        readiness: controlReadiness({ status, automatedStatus, evidence }),
+        automationCoverage: c.automation_coverage ?? null,
+        readiness: controlReadiness({ status, automatedStatus, automationCoverage: c.automation_coverage ?? null, evidence }),
       };
     });
   return { framework: fw, controls: rows };
