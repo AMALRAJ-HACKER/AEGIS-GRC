@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, ShieldCheck, Plus, Check, Layers } from 'lucide-react';
+import { Search, ShieldCheck, Plus, Check, Layers, Download } from 'lucide-react';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { EmptyState, Spinner } from '@/components/ui/States';
+import { EmptyState, Skeleton } from '@/components/ui/States';
 import { ComplianceRing } from '@/components/ui/Charts';
-import { Tabs } from '@/components/ui/Tabs';
+import { TabIndicator } from '@/components/motion/TabIndicator';
+import { ExpandingActionButton } from '@/components/motion/ExpandingActionButton';
+import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { fetchFrameworkCatalog, fetchFrameworkStats, activateFramework } from '@/services/api';
+import { exportFrameworkEvidencePack } from '@/services/evidencePackExport';
 import { canActivateFramework } from '@/lib/permissions';
 import { logActivity } from '@/lib/format';
 
@@ -18,6 +21,7 @@ type Tab = 'all' | 'active';
 export function FrameworksPage() {
   const { data: orgCtx } = useCurrentOrg();
   const orgId = orgCtx?.orgId ?? '';
+  const orgName = orgCtx?.org?.name ?? 'Workspace';
   const role = orgCtx?.role ?? 'staff';
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -25,6 +29,7 @@ export function FrameworksPage() {
   const [tab, setTab] = useState<Tab>('all');
   const [q, setQ] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [exportBusyId, setExportBusyId] = useState<string | null>(null);
 
   const catalog = useQuery({ queryKey: ['frameworkCatalog'], queryFn: fetchFrameworkCatalog });
   const stats = useQuery({
@@ -53,6 +58,17 @@ export function FrameworksPage() {
     onSettled: () => setBusyId(null),
   });
 
+  const handleExportPack = async (frameworkId: string) => {
+    if (!orgId || exportBusyId) return;
+    setExportBusyId(frameworkId);
+    try {
+      await exportFrameworkEvidencePack({ orgId, orgName, frameworkId, format: 'csv' });
+      queryClient.invalidateQueries({ queryKey: ['activity', orgId] });
+    } finally {
+      setExportBusyId(null);
+    }
+  };
+
   const frameworks = useMemo(() => {
     let list = (catalog.data ?? []) as any[];
     if (tab === 'active') list = list.filter((f) => statById.get(f.id)?.activated);
@@ -67,14 +83,31 @@ export function FrameworksPage() {
 
   const activeCount = (stats.data ?? []).filter((s: any) => s.activated).length;
 
-  if (catalog.isLoading) return <Spinner />;
+  if (catalog.isLoading) {
+    return (
+      <div className="space-y-5" aria-busy="true" aria-label="Loading frameworks">
+        <div className="flex items-end justify-between border-b border-line pb-4">
+          <div className="space-y-2">
+            <Skeleton className="h-8 w-44" />
+            <Skeleton className="h-4 w-64" />
+          </div>
+          <Skeleton className="h-9 w-36" />
+        </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-48 w-full" />
+        </div>
+      </div>
+    );
+  }
 
   if (catalog.isError) {
     return (
       <Card>
         <CardBody className="py-12 text-center">
           <p className="text-sm font-semibold text-navy">Could not load the framework catalog</p>
-          <p className="mt-1 text-xs text-slate-500">Please check your connection and try again.</p>
+          <p className="mt-1 text-xs text-ink-muted">Please check your connection and try again.</p>
           <Button className="mt-4" size="sm" onClick={() => catalog.refetch()}>
             Retry
           </Button>
@@ -85,35 +118,40 @@ export function FrameworksPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-navy">Frameworks</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {activeCount} activated · {(catalog.data ?? []).length} available in the catalog
+          <h1 className="font-display text-2xl font-medium tracking-tight text-navy sm:text-3xl">
+            Frameworks
+          </h1>
+          <p className="mt-1 font-mono text-xs text-ink-muted tabular-nums">
+            <AnimatedNumber value={activeCount} /> activated · {(catalog.data ?? []).length} in catalog
           </p>
         </div>
-        <Button size="sm" onClick={() => navigate('/frameworks/add')}>
-          <Plus size={15} stroke="currentColor" /> Add framework
-        </Button>
+        <ExpandingActionButton
+          icon={<Plus size={15} stroke="currentColor" />}
+          label="Add framework"
+          primary
+          onClick={() => navigate('/frameworks/add')}
+        />
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Tabs
+        <TabIndicator<Tab>
           tabs={[
             { id: 'all', label: 'All frameworks', badge: (catalog.data ?? []).length },
             { id: 'active', label: 'Activated', badge: activeCount },
           ]}
           active={tab}
           onChange={setTab}
-          className="flex-1"
+          ariaLabel="Filter frameworks"
         />
         <div className="relative w-full sm:w-72">
-          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search frameworks…"
-            className="w-full rounded-lg border border-line bg-white py-2 pl-9 pr-3 text-sm text-ink placeholder:text-slate-500 focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/15"
+            className="w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus-ring"
           />
         </div>
       </div>
@@ -144,30 +182,30 @@ export function FrameworksPage() {
               <Card key={f.id} className="flex flex-col p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy/5 text-navy">
-                      <ShieldCheck size={19} strokeWidth={1.9} />
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-subtle text-navy">
+                      <ShieldCheck size={18} strokeWidth={1.75} />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="truncate text-sm font-bold text-navy">{f.name}</h3>
-                      <p className="text-[11px] text-slate-500">
+                      <h3 className="truncate text-sm font-semibold text-navy">{f.name}</h3>
+                      <p className="font-mono text-[11px] text-ink-muted tabular-nums">
                         {f.version ? `v${f.version} · ` : ''}
                         {f.controlCount ?? 0} controls
                       </p>
                     </div>
                   </div>
                   {isActive ? (
-                    <ComplianceRing score={stat?.score ?? 0} size={52} />
+                    <ComplianceRing score={stat?.score ?? 0} size={48} />
                   ) : (
                     <Badge label="Available" tone="info" />
                   )}
                 </div>
 
-                <p className="mt-3 line-clamp-2 min-h-[32px] text-xs leading-relaxed text-slate-500">
+                <p className="mt-3 line-clamp-2 min-h-[32px] text-xs leading-relaxed text-ink-secondary">
                   {f.description || 'No description provided.'}
                 </p>
 
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  {f.category && <Badge label={f.category} tone="default" />}
+                  {f.category && <Badge label={f.category} tone="neutral" />}
                   {isActive && (
                     <Badge
                       label={stat?.score >= 70 ? 'On track' : stat?.score >= 40 ? 'In progress' : 'At risk'}
@@ -182,8 +220,18 @@ export function FrameworksPage() {
                       <Button size="sm" className="flex-1" onClick={() => navigate(`/frameworks/${f.id}`)}>
                         Open controls
                       </Button>
-                      <Link to={`/reports`} className="text-xs font-semibold text-blue hover:underline">
-                        Report
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={exportBusyId === f.id}
+                        disabled={!!exportBusyId}
+                        title="Export evidence pack CSV"
+                        onClick={() => handleExportPack(f.id)}
+                      >
+                        <Download size={13} stroke="currentColor" /> Pack
+                      </Button>
+                      <Link to="/reports" className="px-1 text-xs font-semibold text-accent hover:underline">
+                        PDF
                       </Link>
                     </>
                   ) : (

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ShieldCheck } from 'lucide-react';
+import { AegisMark } from '@/components/brand/AegisMark';
+import { SlideDirection } from '@/components/motion/SlideDirection';
 import { supabase } from '@/lib/supabase';
 import { Button } from '@/components/ui/Button';
 import { Input, PasswordInput, Select } from '@/components/ui/Input';
@@ -11,6 +12,7 @@ const COUNTRIES = ['India', 'United States', 'United Kingdom', 'United Arab Emir
 export function SignupPage() {
   const navigate = useNavigate();
   const [step, setStep] = useState<1 | 2>(1);
+  const [dir, setDir] = useState<1 | -1>(1);
   const [form, setForm] = useState({ fullName: '', email: '', password: '', confirm: '', orgName: '', industry: '', country: '' });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -22,6 +24,7 @@ export function SignupPage() {
     setError(null);
     if (form.password.length < 8) return setError('Password must be at least 8 characters.');
     if (form.password !== form.confirm) return setError('Passwords do not match.');
+    setDir(1);
     setStep(2);
   };
 
@@ -64,43 +67,52 @@ export function SignupPage() {
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
       <div className="w-full max-w-md">
         <div className="mb-5 flex flex-col items-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-navy text-white">
-            <ShieldCheck size={26} stroke="currentColor" />
-          </div>
-          <h1 className="text-lg font-bold text-navy">Create your workspace</h1>
-          <p className="text-xs text-slate-600">Step {step} of 2</p>
+          <Link
+            to="/"
+            className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-navy/15 bg-navy text-white transition-colors hover:bg-navy-dark focus-ring"
+          >
+            <AegisMark size={22} />
+          </Link>
+          <h1 className="font-display text-2xl font-medium tracking-tight text-navy">Create your workspace</h1>
+          <p className="font-mono text-xs text-ink-muted tabular-nums">Step {step} of 2</p>
         </div>
 
-        {step === 1 ? (
-          <form onSubmit={next} className="card space-y-4 p-6">
-            <Input label="Full Name" required value={form.fullName} onChange={(e) => set('fullName', e.target.value)} placeholder="Jane Doe" />
-            <Input label="Work Email" type="email" required value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="you@company.com" />
-            <PasswordInput label="Password" required value={form.password} onChange={(e) => set('password', e.target.value)} hint="Minimum 8 characters" />
-            <PasswordInput label="Confirm Password" required value={form.confirm} onChange={(e) => set('confirm', e.target.value)} />
-            {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-crimson">{error}</p>}
-            <Button type="submit" className="w-full">Continue</Button>
-            <p className="text-center text-xs text-slate-600">
-              Already have an account? <Link to="/login" className="font-semibold text-blue hover:underline">Sign in</Link>
-            </p>
-          </form>
-        ) : (
-          <form onSubmit={submit} className="card space-y-4 p-6">
-            <Input label="Organization Name" required value={form.orgName} onChange={(e) => set('orgName', e.target.value)} placeholder="Acme Corp" />
-            <Select label="Industry" value={form.industry} onChange={(e) => set('industry', e.target.value)}>
-              <option value="">Select industry…</option>
-              {INDUSTRIES.map((i) => <option key={i} value={i}>{i}</option>)}
-            </Select>
-            <Select label="Country" value={form.country} onChange={(e) => set('country', e.target.value)}>
-              <option value="">Select country…</option>
-              {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
-            </Select>
-            {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-crimson">{error}</p>}
-            <Button type="submit" loading={loading} className="w-full">Create Workspace</Button>
-            <button type="button" onClick={() => setStep(1)} className="w-full text-center text-xs font-semibold text-slate-600 hover:text-navy">
-              ← Back
-            </button>
-          </form>
-        )}
+        <SlideDirection directionKey={`signup-step-${step}`} direction={dir} axis="x">
+          {step === 1 ? (
+            <form onSubmit={next} className="card space-y-4 p-6">
+              <Input label="Full Name" required value={form.fullName} onChange={(e) => set('fullName', e.target.value)} placeholder="Jane Doe" />
+              <Input label="Work Email" type="email" required value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="you@company.com" />
+              <PasswordInput label="Password" required value={form.password} onChange={(e) => set('password', e.target.value)} hint="Minimum 8 characters" />
+              <PasswordInput label="Confirm Password" required value={form.confirm} onChange={(e) => set('confirm', e.target.value)} />
+              {error && <p className="rounded-lg border border-crimson/25 bg-crimson-light px-3 py-2 text-xs font-medium text-crimson">{error}</p>}
+              <Button type="submit" className="w-full">Continue</Button>
+              <p className="text-center text-xs text-ink-secondary">
+                Already have an account? <Link to="/login" className="font-semibold text-accent hover:underline">Sign in</Link>
+              </p>
+            </form>
+          ) : (
+            <form onSubmit={submit} className="card space-y-4 p-6">
+              <Input label="Organization Name" required value={form.orgName} onChange={(e) => set('orgName', e.target.value)} placeholder="Acme Corp" />
+              <Select label="Industry" value={form.industry} onChange={(e) => set('industry', e.target.value)}>
+                <option value="">Select industry…</option>
+                {INDUSTRIES.map((i) => <option key={i} value={i}>{i}</option>)}
+              </Select>
+              <Select label="Country" value={form.country} onChange={(e) => set('country', e.target.value)}>
+                <option value="">Select country…</option>
+                {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </Select>
+              {error && <p className="rounded-lg border border-crimson/25 bg-crimson-light px-3 py-2 text-xs font-medium text-crimson">{error}</p>}
+              <Button type="submit" loading={loading} className="w-full">Create Workspace</Button>
+              <button
+                type="button"
+                onClick={() => { setDir(-1); setStep(1); }}
+                className="w-full text-center text-xs font-semibold text-ink-secondary hover:text-navy"
+              >
+                ← Back
+              </button>
+            </form>
+          )}
+        </SlideDirection>
       </div>
     </div>
   );

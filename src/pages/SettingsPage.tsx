@@ -1,16 +1,27 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Bell, Plug, Copy, Send, Plus, Play, Link2 } from 'lucide-react';
+import { Copy, Send, Plus, Play, Link2, Plug, CheckCircle2, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { fetchMembers, createInvitation, updateOrg, updateProfile, fetchInvitations } from '@/services/api';
 import { canEditOrg, canManageTeam, ROLE_OPTIONS } from '@/lib/permissions';
 import { logActivity, roleLabel } from '@/lib/format';
 import { Card, CardHeader, CardBody } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Input, Select } from '@/components/ui/Input';
+import { Input, Select, Textarea } from '@/components/ui/Input';
+import { Modal } from '@/components/ui/Modal';
+import { Skeleton } from '@/components/ui/States';
 import { Tabs } from '@/components/ui/Tabs';
 import { Avatar } from '@/components/ui/Avatar';
-import { fetchIntegrations, fetchConnections, createConnection, fetchChecks, upsertCheck, runConnection, fetchRuns } from '@/services/integrations';
+import {
+  fetchIntegrations,
+  fetchConnections,
+  createConnection,
+  fetchCheckResultsForOrg,
+  runComplianceCheckScan,
+  type ConnectorTarget,
+} from '@/services/integrations';
+import { SAMPLE_AWS_PASS_SNAPSHOT, type StoredCheckResult } from '@/services/checkEngine';
 
 type Tab = 'general' | 'team' | 'notifications' | 'integrations';
 
@@ -52,14 +63,37 @@ export function SettingsPage() {
   const [copied, setCopied] = useState(false);
   const [lastToken, setLastToken] = useState<string | null>(null);
 
+  // Live Compliance Check Engine / Integrations (matches mobile aegis-grc-opencode)
   const integrations = useQuery({ queryKey: ['integrations'], queryFn: fetchIntegrations });
-  const connections = useQuery({ queryKey: ['int-conns', orgId], queryFn: () => fetchConnections(orgId), enabled: !!orgId });
-  const runs = useQuery({ queryKey: ['int-runs', orgId], queryFn: () => fetchRuns(orgId), enabled: !!orgId });
+  const connections = useQuery({
+    queryKey: ['int-conns', orgId],
+    queryFn: () => fetchConnections(orgId),
+    enabled: !!orgId && tab === 'integrations',
+  });
+  const checkResults = useQuery({
+    queryKey: ['checkResults', orgId],
+    queryFn: () => fetchCheckResultsForOrg(orgId),
+    enabled: !!orgId && tab === 'integrations',
+  });
+
   const [showConnect, setShowConnect] = useState(false);
-  const [activeConn, setActiveConn] = useState<any>(null);
-  const [connForm, setConnForm] = useState({ integration_id: '', name: '', base_url: '', auth_type: 'api_key', api_key_header: 'x-api-key', api_key_value: '', bearer_token: '' });
-  const [checkForm, setCheckForm] = useState({ name: '', endpoint: '/health', method: 'GET', path: 'status', operator: 'eq', value: 'ok', map_to_assessment_id: '' });
-  const checksQ = useQuery({ queryKey: ['int-checks', activeConn?.id], queryFn: () => fetchChecks(activeConn.id), enabled: !!activeConn?.id });
+  const [selectedSource, setSelectedSource] = useState<string>('');
+  const [ghOwner, setGhOwner] = useState('');
+  const [ghRepo, setGhRepo] = useState('');
+  const [ghOrg, setGhOrg] = useState('');
+  const [ghToken, setGhToken] = useState('');
+  const [awsSnapshotText, setAwsSnapshotText] = useState(() => JSON.stringify(SAMPLE_AWS_PASS_SNAPSHOT, null, 2));
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [selectedEvidenceId, setSelectedEvidenceId] = useState<string | null>(null);
+  const [runningTargetId, setRunningTargetId] = useState<string | null>(null);
+
+  const openConnectModal = (source?: string) => {
+    const defaultSource = source ?? integrations.data?.[0]?.id ?? '';
+    setSelectedSource(defaultSource);
+    setScanError(null);
+    setShowConnect(true);
+  };
 
   const updateOrgMut = useMutation({
     mutationFn: () => updateOrg(orgId, orgForm),
@@ -83,63 +117,106 @@ export function SettingsPage() {
     },
   });
 
-  const createConn = useMutation({
+  const connectAndScan = useMutation({
     mutationFn: async () => {
-      const payload = {
-        integration_id: connForm.integration_id,
-        name: connForm.name,
-        auth_type: connForm.auth_type,
-        config: { base_url: connForm.base_url },
-        credentials:
-          connForm.auth_type === 'bearer'
-            ? { bearer_token: connForm.bearer_token }
-            : connForm.auth_type === 'api_key'
-            ? { api_key_header: connForm.api_key_header, api_key_value: connForm.api_key_value }
-            : {},
-      };
-      return createConnection(orgId, userId, payload);
+      setScanError(null);
+      setScanNotice(null);
+      if (!selectedSource) throw new Error('Select an integration.');
+      if (selectedSource === 'github') {
+        if (!ghOwner.trim() || !ghRepo.trim()) {
+          throw new Error('GitHub owner and repository are required.');
+        }
+        return createConnection(orgId, userId, {
+          source: 'github',
+          github: {
+            owner: ghOwner.trim(),
+            repo: ghRepo.trim(),
+            org: ghOrg.trim() || ghOwner.trim(),
+            token: ghToken.trim() || undefined,
+          },
+        });
+      }
+      if (selectedSource === 'aws_snapshot') {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(awsSnapshotText);
+        } catch {
+          throw new Error('Paste a valid AWS snapshot JSON object.');
+        }
+        return createConnection(orgId, userId, {
+          source: 'aws_snapshot',
+          awsSnapshot: parsed,
+        });
+      }
+      throw new Error(`Unsupported connector source "${selectedSource}".`);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['int-conns', orgId] });
+    onSuccess: (res) => {
+      setGhToken(''); // Transient token discarded immediately after scan
+      const passCount = res.results.filter((x) => x.result === 'pass').length;
+      const failCount = res.results.filter((x) => x.result === 'fail').length;
+      const unknownCount = res.results.filter((x) => x.result === 'unknown').length;
+      setScanNotice(
+        `${res.evidence.source === 'github' ? 'GitHub' : 'AWS Snapshot'} scan complete for ${res.evidence.account_repo_id} — Pass: ${passCount} · Fail: ${failCount} · Unknown: ${unknownCount}`,
+      );
       setShowConnect(false);
-    },
-  });
-
-  const addCheck = useMutation({
-    mutationFn: async () => {
-      const payload = {
-        connection_id: activeConn.id,
-        organization_id: orgId,
-        name: checkForm.name,
-        endpoint: checkForm.endpoint,
-        method: checkForm.method,
-        rule: { path: checkForm.path, operator: checkForm.operator, value: checkForm.value },
-        map_to_assessment_id: checkForm.map_to_assessment_id || null,
-        enabled: true,
-      };
-      return upsertCheck(payload);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['int-checks', activeConn.id] });
-    },
-  });
-
-  const runNow = useMutation({
-    mutationFn: (id: string) => runConnection(id),
-    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['int-conns', orgId] });
-      queryClient.invalidateQueries({ queryKey: ['int-runs', orgId] });
+      queryClient.invalidateQueries({ queryKey: ['checkResults', orgId] });
+      queryClient.invalidateQueries({ queryKey: ['evidence', orgId] });
+      queryClient.invalidateQueries({ queryKey: ['activity', orgId] });
+    },
+    onError: (err: any) => {
+      setGhToken('');
+      setScanError(err?.message ?? 'Could not run compliance check scan.');
     },
   });
+
+  const runExistingTarget = async (target: ConnectorTarget) => {
+    if (!orgId || !userId) return;
+    setScanError(null);
+    setScanNotice(null);
+    if (target.source === 'github') {
+      const [owner = '', repo = ''] = target.accountRepoId.split('/');
+      if (!owner || !repo) {
+        openConnectModal('github');
+        return;
+      }
+      setRunningTargetId(target.id);
+      try {
+        const res = await runComplianceCheckScan({
+          organizationId: orgId,
+          userId,
+          source: 'github',
+          github: { owner, repo, org: owner },
+        });
+        const passCount = res.results.filter((x) => x.result === 'pass').length;
+        const failCount = res.results.filter((x) => x.result === 'fail').length;
+        const unknownCount = res.results.filter((x) => x.result === 'unknown').length;
+        setScanNotice(
+          `GitHub re-scan complete for ${target.accountRepoId} — Pass: ${passCount} · Fail: ${failCount} · Unknown: ${unknownCount}`,
+        );
+        queryClient.invalidateQueries({ queryKey: ['int-conns', orgId] });
+        queryClient.invalidateQueries({ queryKey: ['checkResults', orgId] });
+        queryClient.invalidateQueries({ queryKey: ['evidence', orgId] });
+        queryClient.invalidateQueries({ queryKey: ['activity', orgId] });
+      } catch (err: any) {
+        setScanError(err?.message ?? 'Failed to re-run GitHub scan.');
+      } finally {
+        setRunningTargetId(null);
+      }
+      return;
+    }
+    openConnectModal(target.source);
+  };
 
   const submitOrg = (e: FormEvent) => { e.preventDefault(); updateOrgMut.mutate(); };
   const submitInvite = (e: FormEvent) => { e.preventDefault(); inviteMut.mutate(); };
+  const submitConnect = (e: FormEvent) => { e.preventDefault(); connectAndScan.mutate(); };
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-5">
       <div>
-        <h1 className="text-lg font-bold text-navy">Organization Settings</h1>
-        <p className="text-xs text-slate-600">Manage workspace, team, and notifications</p>
+        <h1 className="font-display text-2xl font-medium tracking-tight text-navy">Organization Settings</h1>
+        <p className="mt-1 text-sm text-ink-secondary">Manage workspace, team, notifications, and live compliance connectors</p>
       </div>
 
       <Tabs<Tab>
@@ -188,15 +265,15 @@ export function SettingsPage() {
                     </Select>
                   </div>
                   <Button type="submit" loading={inviteMut.isPending}><Send size={14} /> Invite</Button>
-                  {copied && <span className="text-xs font-semibold text-emerald-700">Token copied to clipboard</span>}
+                  {copied && <span className="text-xs font-semibold text-emerald">Token copied to clipboard</span>}
                 </form>
                 {lastToken && (
                   <div className="mt-4 rounded-lg border border-line bg-canvas p-3">
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-xs font-semibold text-navy">Invitation Token</span>
-                      <button onClick={async () => { const ok = await copyToClipboard(lastToken); if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2 py-1 text-[11px] font-semibold text-navy hover:bg-gray-50"><Copy size={12} /> Copy</button>
+                      <button type="button" onClick={async () => { const ok = await copyToClipboard(lastToken); if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2 py-1 text-xs font-semibold text-navy hover:bg-surface-subtle/50"><Copy size={12} /> Copy</button>
                     </div>
-                    <code className="block w-full overflow-x-auto rounded bg-white px-2 py-2 text-[11px] font-mono text-slate-600">{lastToken}</code>
+                    <code className="block w-full overflow-x-auto rounded bg-white px-2 py-2 text-xs font-mono text-ink-secondary">{lastToken}</code>
                   </div>
                 )}
               </CardBody>
@@ -212,10 +289,10 @@ export function SettingsPage() {
                     <Avatar name={m.profile?.full_name} size={36} />
                     <div>
                       <div className="text-sm font-semibold text-navy">{m.profile?.full_name ?? '—'}</div>
-                      <div className="text-[11px] text-slate-600">{m.profile?.email} · {roleLabel(m.role)}</div>
+                      <div className="text-xs text-ink-secondary">{m.profile?.email} · {roleLabel(m.role)}</div>
                     </div>
                   </div>
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">{m.status ?? 'active'}</span>
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold uppercase text-emerald">{m.status ?? 'active'}</span>
                 </div>
               ))}
             </CardBody>
@@ -228,10 +305,10 @@ export function SettingsPage() {
                 {(invites.data ?? []).map((i: any) => (
                   <div key={i.id} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                     <div className="font-semibold text-navy">{i.email}</div>
-                    <div className="flex items-center gap-2 text-slate-600">
+                    <div className="flex items-center gap-2 text-ink-secondary">
                       {roleLabel(i.role)} · {i.status}
                       {i.token && (
-                        <button onClick={async () => { await copyToClipboard(i.token); }} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2 py-0.5 hover:bg-gray-50"><Copy size={12} /> Copy Token</button>
+                        <button type="button" onClick={async () => { await copyToClipboard(i.token); }} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2 py-0.5 hover:bg-surface-subtle/50"><Copy size={12} /> Copy Token</button>
                       )}
                     </div>
                   </div>
@@ -249,7 +326,7 @@ export function SettingsPage() {
             {['task_overdue', 'evidence_expiring', 'approval_pending', 'risk_escalation', 'new_invitation'].map((k) => (
               <label key={k} className="flex items-center justify-between rounded-lg border border-line bg-white px-4 py-3">
                 <span className="text-xs font-semibold capitalize text-navy">{k.replace(/_/g, ' ')}</span>
-                <input type="checkbox" checked={!!prefs[k]} onChange={(e) => setPrefs((p: any) => ({ ...p, [k]: e.target.checked }))} className="h-4 w-4 rounded border-line text-blue focus-ring" />
+                <input type="checkbox" checked={!!prefs[k]} onChange={(e) => setPrefs((p: any) => ({ ...p, [k]: e.target.checked }))} className="h-4 w-4 rounded border-line text-accent focus-ring" />
               </label>
             ))}
             <div className="flex justify-end pt-2">
@@ -260,138 +337,322 @@ export function SettingsPage() {
       )}
 
       {tab === 'integrations' && (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader title="Available Integrations" subtitle="Connect your product/tools to collect evidence automatically" action={<Button size="sm" onClick={() => setShowConnect(true)}><Plus size={14} /> New Connection</Button>} />
-            <CardBody className="grid gap-3 sm:grid-cols-2">
-              {(integrations.data ?? []).map((i: any) => (
-                <div key={i.id} className="flex items-center justify-between rounded-lg border border-line bg-white px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-light text-blue"><Link2 size={16} /></div>
-                    <div>
-                      <div className="text-xs font-semibold text-navy">{i.name}</div>
-                      <div className="text-[10px] text-slate-600">{i.description}</div>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-bold uppercase text-emerald-700">Available</span>
-                </div>
-              ))}
-              {(integrations.data ?? []).length === 0 && <p className="py-3 text-center text-xs text-slate-600 col-span-full">No integrations found. Apply migration 0011_enable_all_connectors.sql in Supabase.</p>}
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader title="Connections" subtitle="Active connections for this organization" />
-            <CardBody className="divide-y divide-line">
-              {(connections.data ?? []).length === 0 && <p className="py-3 text-center text-xs text-slate-600">No connections yet. Click "New Connection" above.</p>}
-              {(connections.data ?? []).map((c: any) => (
-                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                  <div>
-                    <div className="text-sm font-semibold text-navy">{c.name} <span className="text-xs text-slate-600">({c.integration?.name})</span></div>
-                    <div className="text-[10px] text-slate-600">Last sync: {c.last_sync_at ? new Date(c.last_sync_at).toLocaleString() : 'Never'} • Status: {c.status}</div>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => setActiveConn(c)}>Configure Checks</Button>
-                    <Button size="sm" onClick={() => runNow.mutate(c.id)} loading={runNow.isPending}><Play size={14} /> Run Now</Button>
-                  </div>
-                </div>
-              ))}
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader title="Recent Runs" subtitle="Automated check history" />
-            <CardBody className="divide-y divide-line">
-              {(runs.data ?? []).length === 0 && <p className="py-3 text-center text-xs text-slate-600">No runs yet.</p>}
-              {(runs.data ?? []).map((r: any) => (
-                <div key={r.id} className="flex items-center justify-between py-2.5 text-xs">
-                  <div>
-                    <div className="font-semibold text-navy">{r.connection?.name}</div>
-                    <div className="text-[10px] text-slate-600">{new Date(r.started_at).toLocaleString()}</div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="text-emerald-700">{r.summary?.passed || 0} passed</span>
-                    <span className="text-crimson">{r.summary?.failed || 0} failed</span>
-                    <span className="text-slate-600">{r.summary?.errors || 0} errors</span>
-                  </div>
-                </div>
-              ))}
-            </CardBody>
-          </Card>
-
-          {showConnect && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-              <div className="absolute inset-0 bg-navy/40" onClick={() => setShowConnect(false)} />
-              <div className="relative w-full max-w-lg rounded-card bg-white shadow-pop">
-                <div className="border-b border-line px-5 py-3.5 text-sm font-bold text-navy">New Connection</div>
-                <div className="space-y-3 p-5">
-                  <Select label="Integration" value={connForm.integration_id} onChange={(e) => setConnForm({ ...connForm, integration_id: e.target.value })}>
-                    <option value="">Select...</option>
-                    {(integrations.data ?? []).map((i: any) => <option key={i.id} value={i.id}>{i.name}</option>)}
-                  </Select>
-                  <Input label="Connection Name" value={connForm.name} onChange={(e) => setConnForm({ ...connForm, name: e.target.value })} placeholder="My Connection" />
-                  <Input label="Base URL" value={connForm.base_url} onChange={(e) => setConnForm({ ...connForm, base_url: e.target.value })} placeholder="https://api.example.com" />
-                  <Select label="Auth Type" value={connForm.auth_type} onChange={(e) => setConnForm({ ...connForm, auth_type: e.target.value })}>
-                    <option value="api_key">API Key</option>
-                    <option value="bearer">Bearer Token</option>
-                    <option value="basic">Basic</option>
-                  </Select>
-                  {connForm.auth_type === 'api_key' && (
-                    <>
-                      <Input label="API Key Header" value={connForm.api_key_header} onChange={(e) => setConnForm({ ...connForm, api_key_header: e.target.value })} />
-                      <Input label="API Key Value" value={connForm.api_key_value} onChange={(e) => setConnForm({ ...connForm, api_key_value: e.target.value })} />
-                    </>
-                  )}
-                  {connForm.auth_type === 'bearer' && (
-                    <Input label="Bearer Token" value={connForm.bearer_token} onChange={(e) => setConnForm({ ...connForm, bearer_token: e.target.value })} />
-                  )}
-                  <div className="flex justify-end gap-2 pt-2">
-                    <Button variant="secondary" onClick={() => setShowConnect(false)}>Cancel</Button>
-                    <Button onClick={() => createConn.mutate()} loading={createConn.isPending}>Create Connection</Button>
-                  </div>
-                </div>
-              </div>
+        <div className="space-y-5">
+          {scanNotice && (
+            <div className="flex items-center gap-2 rounded-card border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald">
+              <CheckCircle2 size={16} className="shrink-0" />
+              <span>{scanNotice}</span>
             </div>
           )}
 
-          {activeConn && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-              <div className="absolute inset-0 bg-navy/40" onClick={() => setActiveConn(null)} />
-              <div className="relative w-full max-w-2xl rounded-card bg-white shadow-pop">
-                <div className="border-b border-line px-5 py-3.5 text-sm font-bold text-navy">Configure Checks – {activeConn.name}</div>
-                <div className="max-h-[70vh] overflow-y-auto p-5">
-                  <div className="mb-4 grid gap-2 sm:grid-cols-2">
-                    <Input label="Check Name" value={checkForm.name} onChange={(e) => setCheckForm({ ...checkForm, name: e.target.value })} />
-                    <Input label="Endpoint" value={checkForm.endpoint} onChange={(e) => setCheckForm({ ...checkForm, endpoint: e.target.value })} />
-                    <Input label="JSON Path" value={checkForm.path} onChange={(e) => setCheckForm({ ...checkForm, path: e.target.value })} placeholder="data.mfa_enabled" />
-                    <div className="flex gap-2">
-                      <Select label="Operator" value={checkForm.operator} onChange={(e) => setCheckForm({ ...checkForm, operator: e.target.value })}>
-                        <option value="eq">equals</option>
-                        <option value="truthy">is true</option>
-                        <option value="exists">exists</option>
-                      </Select>
-                      <Input label="Expected" value={checkForm.value} onChange={(e) => setCheckForm({ ...checkForm, value: e.target.value })} />
-                    </div>
-                    <Input label="Map to Assessment ID (optional)" value={checkForm.map_to_assessment_id} onChange={(e) => setCheckForm({ ...checkForm, map_to_assessment_id: e.target.value })} />
-                  </div>
-                  <Button size="sm" onClick={() => addCheck.mutate()} loading={addCheck.isPending}><Plus size={14} /> Add Check</Button>
-                  <div className="mt-4 divide-y divide-line">
-                    {(checksQ.data ?? []).map((ch: any) => (
-                      <div key={ch.id} className="flex items-center justify-between py-2.5 text-xs">
-                        <div>
-                          <div className="font-semibold text-navy">{ch.name}</div>
-                          <div className="text-[10px] text-slate-600">{ch.method} {ch.endpoint} → {ch.rule?.path} {ch.rule?.operator} {ch.rule?.value}</div>
+          {scanError && !showConnect && (
+            <div className="flex items-center gap-2 rounded-card border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-crimson">
+              <AlertCircle size={16} className="shrink-0" />
+              <span>{scanError}</span>
+            </div>
+          )}
+
+          <Card>
+            <CardHeader
+              title="Available Integrations"
+              subtitle="Deterministic compliance connectors registered in Supabase (controls_checks)"
+              action={
+                <Button size="sm" onClick={() => openConnectModal()} disabled={!integrations.data?.length}>
+                  <Plus size={14} /> New Connection
+                </Button>
+              }
+            />
+            <CardBody className="space-y-4">
+              {integrations.isLoading ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Skeleton className="h-20 w-full" />
+                  <Skeleton className="h-20 w-full" />
+                </div>
+              ) : integrations.isError ? (
+                <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-crimson">
+                  Failed to load connectors from controls_checks: {(integrations.error as any)?.message ?? 'Unknown error'}
+                </p>
+              ) : (integrations.data ?? []).length === 0 ? (
+                <p className="py-4 text-center text-xs text-ink-secondary">
+                  No active checks found in controls_checks. Apply migration 0013_compliance_check_engine.sql in Supabase.
+                </p>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(integrations.data ?? []).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control bg-accent-light text-accent">
+                          <Link2 size={16} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-navy">{item.name}</span>
+                            <Badge label="Live" tone="success" />
+                          </div>
+                          <p className="truncate text-xs text-ink-muted">{item.description}</p>
                         </div>
                       </div>
-                    ))}
+                      <Button size="sm" variant="secondary" onClick={() => openConnectModal(item.id)}>
+                        Connect
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Upcoming connectors matching mobile */}
+              <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-3">
+                {[
+                  { name: 'Jira', desc: 'Sync remediation tasks with Jira issues' },
+                  { name: 'Slack', desc: 'Alerts for approvals, deadlines and evidence' },
+                  { name: 'ServiceNow', desc: 'Import incidents and change records' },
+                ].map((upcoming) => (
+                  <div
+                    key={upcoming.name}
+                    className="flex items-center justify-between gap-2 rounded-card border border-line bg-surface-subtle/35 px-3.5 py-3 opacity-80"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Plug size={15} className="shrink-0 text-ink-muted" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-navy">{upcoming.name}</div>
+                        <div className="truncate text-[11px] text-ink-muted">{upcoming.desc}</div>
+                      </div>
+                    </div>
+                    <Badge label="Coming soon" tone="default" />
                   </div>
-                </div>
-                <div className="flex justify-end border-t border-line px-5 py-3">
-                  <Button variant="secondary" onClick={() => setActiveConn(null)}>Close</Button>
-                </div>
+                ))}
               </div>
-            </div>
-          )}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Connected Repositories & Accounts"
+              subtitle="Targets evaluated for this organization (synced with mobile)"
+            />
+            <CardBody className="divide-y divide-line">
+              {connections.isLoading ? (
+                <div className="space-y-2 py-2">
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : (connections.data ?? []).length === 0 ? (
+                <p className="py-4 text-center text-xs text-ink-secondary">
+                  No targets scanned yet. Click &ldquo;New Connection&rdquo; above to connect a GitHub repository or evaluate an AWS snapshot.
+                </p>
+              ) : (
+                (connections.data ?? []).map((c) => (
+                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-navy">{c.accountRepoId}</span>
+                        <Badge label={c.sourceName} tone="info" />
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted tabular-nums">
+                        <span>Last scan: {new Date(c.lastScanAt).toLocaleString()}</span>
+                        <span className="text-emerald">{c.passCount} pass</span>
+                        <span className="text-crimson">{c.failCount} fail</span>
+                        {c.unknownCount > 0 && <span className="text-amber">{c.unknownCount} unknown</span>}
+                        {c.sha256Hash && (
+                          <span className="font-mono text-[11px]">SHA-256: {c.sha256Hash.slice(0, 12)}…</span>
+                        )}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={runningTargetId === c.id}
+                      onClick={() => runExistingTarget(c)}
+                    >
+                      <Play size={13} /> {c.source === 'github' ? 'Run Now' : 'Re-evaluate'}
+                    </Button>
+                  </div>
+                ))
+              )}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="Recent Check Results"
+              subtitle="Immutable deterministic check evaluations with SHA-256 evidence"
+            />
+            <CardBody className="divide-y divide-line">
+              {checkResults.isLoading ? (
+                <div className="space-y-2 py-2">
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : (checkResults.data ?? []).length === 0 ? (
+                <p className="py-4 text-center text-xs text-ink-secondary">No compliance checks recorded yet.</p>
+              ) : (
+                (checkResults.data ?? []).slice(0, 15).map((res: StoredCheckResult) => {
+                  const isExpanded = selectedEvidenceId === res.id;
+                  return (
+                    <div key={res.id} className="space-y-2 py-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-navy">
+                            <span className="font-mono">{res.control_code}</span>
+                            <span aria-hidden>·</span>
+                            <span>{res.check_id}</span>
+                            <span className="font-mono text-[11px] font-normal text-ink-muted">v{res.rule_version}</span>
+                            {res.evidence?.account_repo_id && (
+                              <span className="text-[11px] font-normal text-ink-muted">
+                                ({res.evidence.account_repo_id})
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-ink-secondary">{res.reason}</p>
+                        </div>
+                        <Badge
+                          label={res.result}
+                          tone={res.result === 'pass' ? 'success' : res.result === 'fail' ? 'critical' : 'warning'}
+                        />
+                      </div>
+
+                      {res.evidence && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedEvidenceId(isExpanded ? null : res.id)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline focus-ring"
+                          >
+                            {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                            {isExpanded ? 'Hide raw evidence' : 'View raw evidence'}
+                          </button>
+                          {isExpanded && (
+                            <div className="mt-2 space-y-1.5 rounded-control border border-line bg-canvas p-3">
+                              <p className="font-mono text-[11px] text-ink-muted break-all">
+                                SHA-256: {res.evidence.sha256_hash ?? '—'}
+                              </p>
+                              <pre className="thin-scroll max-h-60 overflow-auto rounded bg-white p-2.5 font-mono text-[11px] text-ink">
+                                {JSON.stringify(res.evidence.raw_payload ?? {}, null, 2)}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </CardBody>
+          </Card>
+
+          <Modal
+            open={showConnect}
+            onClose={() => {
+              setGhToken('');
+              setScanError(null);
+              setShowConnect(false);
+            }}
+            title="New Connection"
+            wide={selectedSource === 'aws_snapshot'}
+          >
+            <form onSubmit={submitConnect} className="space-y-4">
+              <Select
+                label="Integration"
+                value={selectedSource}
+                onChange={(e) => {
+                  setSelectedSource(e.target.value);
+                  setScanError(null);
+                }}
+              >
+                <option value="">Select integration…</option>
+                {(integrations.data ?? []).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.checksCount} checks)
+                  </option>
+                ))}
+              </Select>
+
+              {selectedSource === 'github' && (
+                <div className="space-y-3">
+                  <p className="text-xs text-ink-secondary">
+                    Runs deterministic read-only checks (branch protection, PR approvals, org 2FA). Any token is transient and never stored.
+                  </p>
+                  <Input
+                    label="Owner / Org *"
+                    required
+                    value={ghOwner}
+                    onChange={(e) => setGhOwner(e.target.value)}
+                    placeholder="octocat"
+                  />
+                  <Input
+                    label="Repository *"
+                    required
+                    value={ghRepo}
+                    onChange={(e) => setGhRepo(e.target.value)}
+                    placeholder="hello-world"
+                  />
+                  <Input
+                    label="Organization (optional)"
+                    value={ghOrg}
+                    onChange={(e) => setGhOrg(e.target.value)}
+                    placeholder="Defaults to owner"
+                  />
+                  <Input
+                    label="Read-only Token (transient)"
+                    type="password"
+                    value={ghToken}
+                    onChange={(e) => setGhToken(e.target.value)}
+                    placeholder="ghp_… (optional for public repositories)"
+                    autoComplete="off"
+                  />
+                </div>
+              )}
+
+              {selectedSource === 'aws_snapshot' && (
+                <div className="space-y-3">
+                  <p className="text-xs text-ink-secondary">
+                    Evaluates 7 SOC 2 predicates (Root MFA, IAM MFA, S3 Public Access Block, CloudTrail, EBS/S3 encryption, 90d keys, SG SSH).
+                  </p>
+                  <Textarea
+                    label="AWS Snapshot JSON"
+                    rows={10}
+                    value={awsSnapshotText}
+                    onChange={(e) => setAwsSnapshotText(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+              )}
+
+              {scanError && (
+                <p className="rounded-control border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-crimson">
+                  {scanError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setGhToken('');
+                    setScanError(null);
+                    setShowConnect(false);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  loading={connectAndScan.isPending}
+                  disabled={!selectedSource}
+                >
+                  {selectedSource === 'github'
+                    ? 'Run GitHub Checks'
+                    : selectedSource === 'aws_snapshot'
+                      ? 'Run AWS Snapshot Checks'
+                      : 'Connect'}
+                </Button>
+              </div>
+            </form>
+          </Modal>
         </div>
       )}
     </div>

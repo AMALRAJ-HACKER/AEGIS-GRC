@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { ShieldCheck } from 'lucide-react';
+import { LazyMotion, MotionConfig, domMax } from 'motion/react';
+import { AegisMark } from '@/components/brand/AegisMark';
 import { useAuth } from '@/hooks/useAuth';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { supabase } from '@/lib/supabase';
@@ -28,6 +29,12 @@ import { EvidenceDetailPage } from '@/pages/evidence/EvidenceDetailPage';
 import { AssetsPage } from '@/pages/assets/AssetsPage';
 import { VendorsPage } from '@/pages/vendors/VendorsPage';
 import { AIAssistantPage } from '@/pages/AIAssistantPage';
+import { AgentsPage } from '@/pages/agents/AgentsPage';
+import { PentestPage } from '@/pages/pentest/PentestPage';
+import { PentestNewPage } from '@/pages/pentest/PentestNewPage';
+import { PentestDetailPage } from '@/pages/pentest/PentestDetailPage';
+import { PentestImportPage } from '@/pages/pentest/PentestImportPage';
+import { SimulatorPage } from '@/pages/SimulatorPage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { AuditLogPage } from '@/pages/AuditLogPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
@@ -39,12 +46,12 @@ import HomePage from '@/pages/HomePage';
 function Splash() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-canvas text-navy">
-      <div className="mb-4 flex h-20 w-20 animate-pulse items-center justify-center rounded-2xl bg-navy/10 border border-navy/20">
-        <ShieldCheck size={44} stroke="currentColor" />
+      <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-card border border-line bg-surface text-navy shadow-card">
+        <AegisMark size={32} />
       </div>
-      <h1 className="text-2xl font-bold tracking-tight">AEGIS GRC</h1>
-      <p className="mt-1 text-sm text-slate-600">Governance, Risk & Compliance — Simplified</p>
-      <div className="mt-8 h-6 w-6 animate-spin rounded-full border-2 border-navy/30 border-t-navy" />
+      <h1 className="font-display text-2xl font-medium tracking-tight">AEGIS GRC</h1>
+      <p className="mt-1 text-sm text-ink-muted">Governance, Risk & Compliance</p>
+      <div className="mt-8 h-5 w-5 animate-spin rounded-full border-2 border-navy/25 border-t-navy" />
     </div>
   );
 }
@@ -96,40 +103,50 @@ export default function App() {
   }, [navigate]);
 
   return (
-    <Routes>
-      <Route path="/" element={<PublicOnly><HomePage /></PublicOnly>} />
-      <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
-      <Route path="/signup" element={<PublicOnly><SignupPage /></PublicOnly>} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/verify" element={<VerifyPage />} />
-      <Route path="/onboarding" element={<Protected><OnboardingPage /></Protected>} />
-      <Route element={<Protected><AppShell /></Protected>}>
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/frameworks" element={<FrameworksPage />} />
-        <Route path="/frameworks/add" element={<AddFrameworkPage />} />
-        <Route path="/controls" element={<ControlsPage />} />
-        <Route path="/frameworks/:frameworkId" element={<ControlsPage />} />
-        <Route path="/frameworks/:frameworkId/controls/:controlId" element={<ControlDetailPage />} />
-        <Route path="/risks" element={<RisksPage />} />
-        <Route path="/risks/new" element={<RiskFormPage />} />
-        <Route path="/risks/:riskId" element={<RiskDetailPage />} />
-        <Route path="/risks/:riskId/edit" element={<RiskFormPage />} />
-        <Route path="/tasks" element={<TasksPage />} />
-        <Route path="/tasks/new" element={<TaskFormPage />} />
-        <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
-        <Route path="/evidence" element={<EvidencePage />} />
-        <Route path="/evidence/upload" element={<EvidenceUploadPage />} />
-        <Route path="/evidence/:evidenceId" element={<EvidenceDetailPage />} />
-        <Route path="/assets" element={<AssetsPage />} />
-        <Route path="/vendors" element={<VendorsPage />} />
-        <Route path="/ai" element={<AIAssistantPage />} />
-        <Route path="/reports" element={<ReportsPage />} />
-        <Route path="/audit-log" element={<AuditLogPage />} />
-        <Route path="/notifications" element={<NotificationsPage />} />
-        <Route path="/profile" element={<ProfilePage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-      </Route>
-      <Route path="*" element={<NotFoundPage />} />
-    </Routes>
+    <LazyMotion features={domMax}>
+      <MotionConfig reducedMotion="user">
+        <Routes>
+          <Route path="/" element={<PublicOnly><HomePage /></PublicOnly>} />
+          <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
+          <Route path="/signup" element={<PublicOnly><SignupPage /></PublicOnly>} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify" element={<VerifyPage />} />
+          <Route path="/onboarding" element={<Protected><OnboardingPage /></Protected>} />
+          <Route element={<Protected><AppShell /></Protected>}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/frameworks" element={<FrameworksPage />} />
+            <Route path="/frameworks/add" element={<AddFrameworkPage />} />
+            <Route path="/controls" element={<ControlsPage />} />
+            <Route path="/frameworks/:frameworkId" element={<ControlsPage />} />
+            <Route path="/frameworks/:frameworkId/controls/:controlId" element={<ControlDetailPage />} />
+            <Route path="/risks" element={<RisksPage />} />
+            <Route path="/risks/new" element={<RiskFormPage />} />
+            <Route path="/risks/:riskId" element={<RiskDetailPage />} />
+            <Route path="/risks/:riskId/edit" element={<RiskFormPage />} />
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/tasks/new" element={<TaskFormPage />} />
+            <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
+            <Route path="/evidence" element={<EvidencePage />} />
+            <Route path="/evidence/upload" element={<EvidenceUploadPage />} />
+            <Route path="/evidence/:evidenceId" element={<EvidenceDetailPage />} />
+            <Route path="/assets" element={<AssetsPage />} />
+            <Route path="/vendors" element={<VendorsPage />} />
+            <Route path="/ai" element={<AIAssistantPage />} />
+            <Route path="/agents" element={<AgentsPage />} />
+            <Route path="/pentest" element={<PentestPage />} />
+            <Route path="/pentest/new" element={<PentestNewPage />} />
+            <Route path="/pentest/import" element={<PentestImportPage />} />
+            <Route path="/pentest/:engagementId" element={<PentestDetailPage />} />
+            <Route path="/simulator" element={<SimulatorPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/audit-log" element={<AuditLogPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </MotionConfig>
+    </LazyMotion>
   );
 }

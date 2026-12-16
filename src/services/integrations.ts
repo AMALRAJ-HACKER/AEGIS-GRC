@@ -1,81 +1,138 @@
-import { supabase } from '@/lib/supabase';
+import {
+  fetchCheckResultsForOrg,
+  fetchControlsChecksRows,
+  runComplianceCheckScan,
+  type ControlsCheckRow,
+  type StoredCheckResult,
+} from '@/services/checkEngine';
 
-export async function fetchIntegrations() {
-  const { data, error } = await supabase.from('integrations').select('*').eq('is_enabled', true).order('name');
-  if (error) throw error;
-  return data ?? [];
+export interface ConnectorCatalogEntry {
+  id: string;
+  name: string;
+  description: string;
+  checksCount: number;
+  linkedControls: string[];
+  checks: ControlsCheckRow[];
 }
 
-export async function fetchConnections(orgId: string) {
-  const { data, error } = await supabase
-    .from('integration_connections')
-    .select('*, integration:integrations(*), runs:integration_runs(id, status, summary, started_at, finished_at)')
-    .eq('organization_id', orgId)
-    .order('created_at', { ascending: false });
-  if (error) throw error;
-  return data ?? [];
+export interface ConnectorTarget {
+  id: string;
+  source: string;
+  sourceName: string;
+  accountRepoId: string;
+  lastScanAt: string;
+  evidenceId: string;
+  sha256Hash: string | null;
+  passCount: number;
+  failCount: number;
+  unknownCount: number;
 }
 
-export async function createConnection(orgId: string, userId: string, payload: any) {
-  const { data, error } = await supabase
-    .from('integration_connections')
-    .insert({
-      organization_id: orgId,
-      integration_id: payload.integration_id,
-      name: payload.name,
-      auth_type: payload.auth_type || 'api_key',
-      credentials: payload.credentials || {},
-      config: payload.config || {},
-      created_by: userId,
-      status: 'inactive',
-    })
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
+const SOURCE_LABELS: Record<string, string> = {
+  github: 'GitHub',
+  aws_snapshot: 'AWS Snapshot',
+};
+
+function formatSourceName(source: string): string {
+  if (SOURCE_LABELS[source]) return SOURCE_LABELS[source];
+  return source
+    .split('_')
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ''))
+    .join(' ');
 }
 
-export async function fetchChecks(connectionId: string) {
-  const { data, error } = await supabase
-    .from('integration_checks')
-    .select('*, assessment:map_to_assessment_id(id, framework_controls(control_id, title))')
-    .eq('connection_id', connectionId)
-    .order('created_at');
-  if (error) throw error;
-  return data ?? [];
-}
+/**
+ * Loads the live connector catalog from Supabase `public.controls_checks`
+ * (seeded by 0013_compliance_check_engine.sql). Never hardcoded.
+ */
+export async function fetchIntegrations(): Promise<ConnectorCatalogEntry[]> {
+  const rows = await fetchControlsChecksRows();
+  const bySource = new Map<string, ControlsCheckRow[]>();
 
-export async function upsertCheck(payload: any) {
-  const { data, error } = await supabase.from('integration_checks').upsert(payload).select().single();
-  if (error) throw error;
-  return data;
-}
+  for (const row of rows) {
+    const list = bySource.get(row.source) ?? [];
+    list.push(row);
+    bySource.set(row.source, list);
+  }
 
-export async function runConnection(connectionId: string) {
-  const { data, error } = await supabase.functions.invoke('integration-runner', {
-    body: { connection_id: connectionId },
+  // Sort github first, then alphabetical by label
+  const entries = Array.from(bySource.entries()).sort(([a], [b]) => {
+    if (a === 'github' && b !== 'github') return -1;
+    if (b === 'github' && a !== 'github') return 1;
+    return a.localeCompare(b);
   });
-  if (error) throw error;
-  return data;
+
+  return entries.map(([source, checks]) => {
+    const controls = Array.from(
+      new Set(checks.flatMap((c) => (Array.isArray(c.linked_control_ids) ? c.linked_control_ids : []))),
+    ).sort();
+    const controlSummary = controls.length ? ` · ${controls.join(', ')}` : '';
+    return {
+      id: source,
+      name: formatSourceName(source),
+      description: `${checks.length} deterministic ${checks.length === 1 ? 'check' : 'checks'}${controlSummary}`,
+      checksCount: checks.length,
+      linkedControls: controls,
+      checks,
+    };
+  });
 }
 
-export async function fetchRuns(orgId: string, limit = 10) {
-  const { data, error } = await supabase
-    .from('integration_runs')
-    .select('*, connection:integration_connections(name, integration:integrations(name))')
-    .eq('organization_id', orgId)
-    .order('started_at', { ascending: false })
-    .limit(limit);
-  if (error) throw error;
-  return data ?? [];
+/**
+ * Derives active connected targets (repositories / cloud accounts) from live
+ * `check_results` + append-only `evidence` rows for the organization.
+ */
+export async function fetchConnections(orgId: string): Promise<ConnectorTarget[]> {
+  const results = await fetchCheckResultsForOrg(orgId);
+  const byTarget = new Map<string, StoredCheckResult[]>();
+
+  for (const row of results) {
+    const source = row.check?.source ?? row.evidence?.source ?? 'unknown';
+    const target = row.evidence?.account_repo_id ?? 'unknown-target';
+    const key = `${source}::${target}`;
+    const list = byTarget.get(key) ?? [];
+    list.push(row);
+    byTarget.set(key, list);
+  }
+
+  return Array.from(byTarget.entries()).map(([key, rows]) => {
+    const latest = rows[0];
+    const source = latest.check?.source ?? latest.evidence?.source ?? 'unknown';
+    const accountRepoId = latest.evidence?.account_repo_id ?? 'unknown-target';
+    const latestEvidenceId = latest.evidence_id;
+    const latestBatch = rows.filter((r) => r.evidence_id === latestEvidenceId);
+
+    return {
+      id: key,
+      source,
+      sourceName: formatSourceName(source),
+      accountRepoId,
+      lastScanAt: latest.evaluated_at,
+      evidenceId: latestEvidenceId,
+      sha256Hash: latest.evidence?.sha256_hash ?? null,
+      passCount: latestBatch.filter((r) => r.result === 'pass').length,
+      failCount: latestBatch.filter((r) => r.result === 'fail').length,
+      unknownCount: latestBatch.filter((r) => r.result === 'unknown').length,
+    };
+  });
 }
 
-export async function fetchResults(runId: string) {
-  const { data, error } = await supabase
-    .from('integration_results')
-    .select('*, check:integration_checks(name, map_to_assessment_id)')
-    .eq('run_id', runId)
-    .order('created_at');
-  if (error) throw error;
-  return data ?? [];
+export async function createConnection(
+  orgId: string,
+  userId: string,
+  payload: {
+    source: 'github' | 'aws_snapshot';
+    github?: { owner: string; repo: string; org?: string; token?: string };
+    awsSnapshot?: unknown;
+  },
+) {
+  return runComplianceCheckScan({
+    organizationId: orgId,
+    userId,
+    source: payload.source,
+    github: payload.github,
+    awsSnapshot: payload.awsSnapshot,
+  });
 }
+
+export { fetchCheckResultsForOrg, runComplianceCheckScan };

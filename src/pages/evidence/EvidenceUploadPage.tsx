@@ -73,7 +73,7 @@ export function EvidenceUploadPage() {
   };
 
   return (
-    <div className="mx-auto max-w-xl space-y-4">
+    <div className="w-full max-w-xl space-y-4">
       <div>
         <h1 className="text-lg font-bold text-navy">Upload Evidence</h1>
         <p className="text-xs text-slate-600">Private files linked to controls. Max 25 MB.</p>

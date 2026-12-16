@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Search, Plus, Boxes, Trash2, Laptop, Server, Cloud, Smartphone } from 'lucide-react';
-import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Input';
-import { Modal, ConfirmModal } from '@/components/ui/Modal';
+import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/States';
-import { Tabs } from '@/components/ui/Tabs';
+import { TabIndicator } from '@/components/motion/TabIndicator';
+import { SortableList } from '@/components/motion/SortableList';
+import { ExpandableCard } from '@/components/motion/ExpandableCard';
+import { ExpandingActionButton } from '@/components/motion/ExpandingActionButton';
+import { UndoToast } from '@/components/motion/UndoToast';
+import { useUndoableAction } from '@/components/motion/useUndoableAction';
 
 export type AssetType = 'laptop' | 'server' | 'cloud' | 'mobile' | 'other';
 export type Criticality = 'critical' | 'high' | 'medium' | 'low';
@@ -41,7 +45,7 @@ const TYPE_ICON: Record<AssetType, typeof Boxes> = {
 const critTone = (c: Criticality) =>
   c === 'critical' ? 'critical' : c === 'high' ? 'warning' : c === 'medium' ? 'info' : 'success';
 
-const statusTone = (s: string) => (s === 'active' ? 'success' : s === 'maintenance' ? 'warning' : 'default');
+const statusTone = (s: string) => (s === 'active' ? 'success' : s === 'maintenance' ? 'warning' : 'neutral');
 
 export function AssetsPage() {
   const [assets, setAssets] = useState<Asset[]>(() => {
@@ -53,10 +57,12 @@ export function AssetsPage() {
     }
     return SEED;
   });
+  const [pendingRemovedIds, setPendingRemovedIds] = useState<Set<string>>(new Set());
+  const { activeToast, scheduleAction, undo } = useUndoableAction<Asset>();
+
   const [tab, setTab] = useState<'all' | 'active' | 'maintenance' | 'retired'>('all');
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [form, setForm] = useState<Omit<Asset, 'id'>>({
     name: '',
     type: 'laptop',
@@ -74,25 +80,30 @@ export function AssetsPage() {
     }
   }, [assets]);
 
+  const activeAssets = useMemo(
+    () => assets.filter((a) => !pendingRemovedIds.has(a.id)),
+    [assets, pendingRemovedIds],
+  );
+
   const counts = useMemo(
     () => ({
-      all: assets.length,
-      active: assets.filter((a) => a.status === 'active').length,
-      maintenance: assets.filter((a) => a.status === 'maintenance').length,
-      retired: assets.filter((a) => a.status === 'retired').length,
+      all: activeAssets.length,
+      active: activeAssets.filter((a) => a.status === 'active').length,
+      maintenance: activeAssets.filter((a) => a.status === 'maintenance').length,
+      retired: activeAssets.filter((a) => a.status === 'retired').length,
     }),
-    [assets],
+    [activeAssets],
   );
 
   const visible = useMemo(() => {
-    let list = assets;
+    let list = activeAssets;
     if (tab !== 'all') list = list.filter((a) => a.status === tab);
     if (q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((a) => `${a.name} ${a.owner} ${a.type}`.toLowerCase().includes(needle));
     }
     return list;
-  }, [assets, tab, q]);
+  }, [activeAssets, tab, q]);
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,21 +113,53 @@ export function AssetsPage() {
     setOpen(false);
   };
 
+  const handleRemove = (a: Asset, index: number) => {
+    setPendingRemovedIds((prev) => new Set(prev).add(a.id));
+    scheduleAction({
+      id: a.id,
+      item: a,
+      index,
+      label: `Removed "${a.name}"`,
+      windowMs: 6000,
+      onCommit: (removed) => {
+        setAssets((prev) => prev.filter((item) => item.id !== removed.id));
+        setPendingRemovedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(removed.id);
+          return next;
+        });
+      },
+    });
+  };
+
+  const handleUndo = () => {
+    const restored = undo();
+    if (!restored) return;
+    setPendingRemovedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(restored.id);
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-navy">Assets</h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <h1 className="font-display text-2xl font-medium tracking-tight text-navy sm:text-3xl">Assets</h1>
+          <p className="mt-1 font-mono text-xs text-ink-muted tabular-nums">
             {counts.all} assets · {counts.active} active · {counts.maintenance} in maintenance
           </p>
         </div>
-        <Button size="sm" onClick={() => setOpen(true)}>
-          <Plus size={15} stroke="currentColor" /> Add asset
-        </Button>
+        <ExpandingActionButton
+          icon={<Plus size={15} stroke="currentColor" />}
+          label="Add asset"
+          primary
+          onClick={() => setOpen(true)}
+        />
       </div>
 
-      <Tabs
+      <TabIndicator<'all' | 'active' | 'maintenance' | 'retired'>
         tabs={[
           { id: 'all', label: 'All', badge: counts.all },
           { id: 'active', label: 'Active', badge: counts.active },
@@ -124,30 +167,31 @@ export function AssetsPage() {
           { id: 'retired', label: 'Retired', badge: counts.retired },
         ]}
         active={tab}
-        onChange={(id) => setTab(id as typeof tab)}
+        onChange={setTab}
+        ariaLabel="Filter assets"
       />
 
       <div className="relative max-w-sm">
-        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search assets…"
-          className="w-full rounded-lg border border-line bg-white py-2 pl-9 pr-3 text-sm text-ink placeholder:text-slate-500 focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/15"
+          className="w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus-ring"
         />
       </div>
 
       {visible.length === 0 ? (
         <EmptyState
           icon={<Boxes size={22} stroke="currentColor" />}
-          title={assets.length === 0 ? 'No assets tracked yet' : 'No assets match this view'}
+          title={activeAssets.length === 0 ? 'No assets tracked yet' : 'No assets match this view'}
           message={
-            assets.length === 0
+            activeAssets.length === 0
               ? 'Add the systems, devices and cloud services that support your controls.'
               : 'Try a different tab or clear the search.'
           }
           action={
-            assets.length === 0 ? (
+            activeAssets.length === 0 ? (
               <Button size="sm" onClick={() => setOpen(true)}>
                 Add asset
               </Button>
@@ -155,44 +199,60 @@ export function AssetsPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visible.map((a) => {
+        <SortableList
+          items={visible}
+          keyExtractor={(a) => a.id}
+          className="space-y-2.5"
+          renderItem={(a, index) => {
             const Icon = TYPE_ICON[a.type] ?? Boxes;
             return (
-              <Card key={a.id} className="overflow-hidden hover:border-blue/40 transition-colors group flex flex-col">
-                <div className="px-5 py-4 border-b border-line bg-slate-50">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy/5 text-navy">
-                        <Icon size={16} strokeWidth={1.9} />
-                      </div>
+              <ExpandableCard
+                accessibilityLabel={`Inspect asset ${a.name}`}
+                header={
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-subtle text-navy">
+                        <Icon size={17} strokeWidth={1.75} />
+                      </span>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-navy">{a.name}</p>
-                        <p className="truncate text-[11px] text-slate-500">
+                        <div className="truncate text-sm font-semibold text-navy">{a.name}</div>
+                        <div className="truncate text-xs text-ink-muted">
                           {a.type} · {a.owner || 'Unassigned'}
-                        </p>
+                        </div>
                       </div>
                     </div>
-                    <button
-                      onClick={() => setConfirmId(a.id)}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-crimson transition-colors"
-                      aria-label={`Remove ${a.name}`}
-                    >
-                      <Trash2 size={15} strokeWidth={2} />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge label={a.criticality} tone={critTone(a.criticality) as any} />
+                      <Badge label={a.status} tone={statusTone(a.status) as any} />
+                    </div>
+                  </div>
+                }
+              >
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+                    <div>
+                      <div className="font-semibold text-ink-muted">Asset type</div>
+                      <div className="mt-0.5 capitalize text-navy">{a.type}</div>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-ink-muted">Responsible owner</div>
+                      <div className="mt-0.5 text-ink-secondary">{a.owner || 'Unassigned'}</div>
+                    </div>
+                    <div>
+                      <div className="font-semibold text-ink-muted">Notes</div>
+                      <div className="mt-0.5 text-ink-secondary">{a.notes || 'None recorded'}</div>
+                    </div>
+                  </div>
+                  <div className="flex justify-end border-t border-line pt-2.5">
+                    <Button size="sm" variant="danger" onClick={() => handleRemove(a, index)}>
+                      <Trash2 size={13} stroke="currentColor" /> Remove
+                    </Button>
                   </div>
                 </div>
-                <div className="px-5 py-4">
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mb-3">
-                    <Badge label={a.type} tone="default" />
-                    <Badge label={a.status} tone={statusTone(a.status) as any} />
-                  </div>
-                  <Badge label={a.criticality} tone={critTone(a.criticality) as any} className="mb-3 block" />
-                </div>
-              </Card>
+              </ExpandableCard>
             );
-          })}
-        </div>
+          }}
+        />
       )}
 
       <Modal open={open} onClose={() => setOpen(false)} title="Add asset">
@@ -251,18 +311,7 @@ export function AssetsPage() {
         </form>
       </Modal>
 
-      <ConfirmModal
-        open={!!confirmId}
-        onClose={() => setConfirmId(null)}
-        onConfirm={() => {
-          setAssets((prev) => prev.filter((a) => a.id !== confirmId));
-          setConfirmId(null);
-        }}
-        title="Remove asset"
-        message="This removes the asset from your register. This cannot be undone."
-        confirmLabel="Remove"
-        danger
-      />
+      <UndoToast entry={activeToast} onUndo={handleUndo} />
     </div>
   );
 }

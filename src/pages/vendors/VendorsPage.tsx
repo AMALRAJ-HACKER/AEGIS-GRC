@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Search, Plus, Building2, Trash2, ShieldCheck, ShieldAlert } from 'lucide-react';
-import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Input';
-import { Modal, ConfirmModal } from '@/components/ui/Modal';
+import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/States';
-import { Tabs } from '@/components/ui/Tabs';
+import { TabIndicator } from '@/components/motion/TabIndicator';
+import { SortableList } from '@/components/motion/SortableList';
+import { ExpandableCard } from '@/components/motion/ExpandableCard';
+import { ExpandingActionButton } from '@/components/motion/ExpandingActionButton';
+import { UndoToast } from '@/components/motion/UndoToast';
+import { useUndoableAction } from '@/components/motion/useUndoableAction';
 
 type Criticality = 'critical' | 'high' | 'medium' | 'low';
 type VendorStatus = 'active' | 'under_review' | 'offboarded';
@@ -35,7 +39,7 @@ const critTone = (c: Criticality) =>
   c === 'critical' ? 'critical' : c === 'high' ? 'warning' : c === 'medium' ? 'info' : 'success';
 
 const statusTone = (s: VendorStatus) =>
-  s === 'active' ? 'success' : s === 'under_review' ? 'warning' : 'default';
+  s === 'active' ? 'success' : s === 'under_review' ? 'warning' : 'neutral';
 
 export function VendorsPage() {
   const [vendors, setVendors] = useState<Vendor[]>(() => {
@@ -47,10 +51,12 @@ export function VendorsPage() {
     }
     return SEED;
   });
+  const [pendingRemovedIds, setPendingRemovedIds] = useState<Set<string>>(new Set());
+  const { activeToast, scheduleAction, undo } = useUndoableAction<Vendor>();
+
   const [tab, setTab] = useState<'all' | VendorStatus>('all');
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [form, setForm] = useState<Omit<Vendor, 'id'>>({
     name: '',
     service: '',
@@ -69,25 +75,30 @@ export function VendorsPage() {
     }
   }, [vendors]);
 
+  const activeVendors = useMemo(
+    () => vendors.filter((v) => !pendingRemovedIds.has(v.id)),
+    [vendors, pendingRemovedIds],
+  );
+
   const counts = useMemo(
     () => ({
-      all: vendors.length,
-      active: vendors.filter((v) => v.status === 'active').length,
-      under_review: vendors.filter((v) => v.status === 'under_review').length,
-      offboarded: vendors.filter((v) => v.status === 'offboarded').length,
+      all: activeVendors.length,
+      active: activeVendors.filter((v) => v.status === 'active').length,
+      under_review: activeVendors.filter((v) => v.status === 'under_review').length,
+      offboarded: activeVendors.filter((v) => v.status === 'offboarded').length,
     }),
-    [vendors],
+    [activeVendors],
   );
 
   const visible = useMemo(() => {
-    let list = vendors;
+    let list = activeVendors;
     if (tab !== 'all') list = list.filter((v) => v.status === tab);
     if (q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((v) => `${v.name} ${v.service} ${v.category}`.toLowerCase().includes(needle));
     }
     return list;
-  }, [vendors, tab, q]);
+  }, [activeVendors, tab, q]);
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,21 +108,53 @@ export function VendorsPage() {
     setOpen(false);
   };
 
+  const handleRemove = (v: Vendor, index: number) => {
+    setPendingRemovedIds((prev) => new Set(prev).add(v.id));
+    scheduleAction({
+      id: v.id,
+      item: v,
+      index,
+      label: `Removed "${v.name}"`,
+      windowMs: 6000,
+      onCommit: (removed) => {
+        setVendors((prev) => prev.filter((item) => item.id !== removed.id));
+        setPendingRemovedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(removed.id);
+          return next;
+        });
+      },
+    });
+  };
+
+  const handleUndo = () => {
+    const restored = undo();
+    if (!restored) return;
+    setPendingRemovedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(restored.id);
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-navy">Vendors</h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <h1 className="font-display text-2xl font-medium tracking-tight text-navy sm:text-3xl">Vendors</h1>
+          <p className="mt-1 font-mono text-xs text-ink-muted tabular-nums">
             {counts.all} third parties · {counts.under_review} under review
           </p>
         </div>
-        <Button size="sm" onClick={() => setOpen(true)}>
-          <Plus size={15} stroke="currentColor" /> Add vendor
-        </Button>
+        <ExpandingActionButton
+          icon={<Plus size={15} stroke="currentColor" />}
+          label="Add vendor"
+          primary
+          onClick={() => setOpen(true)}
+        />
       </div>
 
-      <Tabs
+      <TabIndicator<'all' | VendorStatus>
         tabs={[
           { id: 'all', label: 'All', badge: counts.all },
           { id: 'active', label: 'Active', badge: counts.active },
@@ -119,30 +162,31 @@ export function VendorsPage() {
           { id: 'offboarded', label: 'Offboarded', badge: counts.offboarded },
         ]}
         active={tab}
-        onChange={(id) => setTab(id as typeof tab)}
+        onChange={setTab}
+        ariaLabel="Filter vendors"
       />
 
       <div className="relative max-w-sm">
-        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search vendors…"
-          className="w-full rounded-lg border border-line bg-white py-2 pl-9 pr-3 text-sm text-ink placeholder:text-slate-500 focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/15"
+          className="w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus-ring"
         />
       </div>
 
       {visible.length === 0 ? (
         <EmptyState
           icon={<Building2 size={22} stroke="currentColor" />}
-          title={vendors.length === 0 ? 'No vendors tracked yet' : 'No vendors match this view'}
+          title={activeVendors.length === 0 ? 'No vendors tracked yet' : 'No vendors match this view'}
           message={
-            vendors.length === 0
+            activeVendors.length === 0
               ? 'Track third parties, their criticality and data-processing agreements.'
               : 'Try a different tab or clear the search.'
           }
           action={
-            vendors.length === 0 ? (
+            activeVendors.length === 0 ? (
               <Button size="sm" onClick={() => setOpen(true)}>
                 Add vendor
               </Button>
@@ -150,63 +194,62 @@ export function VendorsPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visible.map((v) => (
-            <Card key={v.id} className="overflow-hidden hover:border-blue/40 transition-colors group">
-              <div className="px-5 py-4 border-b border-line bg-slate-50">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy/5 text-navy">
-                      <Building2 size={19} strokeWidth={1.9} />
-                    </div>
+        <SortableList
+          items={visible}
+          keyExtractor={(v) => v.id}
+          className="space-y-2.5"
+          renderItem={(v, index) => (
+            <ExpandableCard
+              accessibilityLabel={`Inspect vendor ${v.name}`}
+              header={
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-subtle text-navy">
+                      <Building2 size={17} strokeWidth={1.75} />
+                    </span>
                     <div className="min-w-0">
-                      <h3 className="truncate text-sm font-bold text-navy">{v.name}</h3>
-                      <p className="truncate text-[11px] text-slate-500">{v.category || 'Uncategorised'}</p>
+                      <div className="truncate text-sm font-semibold text-navy">{v.name}</div>
+                      <div className="truncate text-xs text-ink-muted">{v.category || 'Uncategorised'}</div>
                     </div>
                   </div>
-                  <button
-                    onClick={() => setConfirmId(v.id)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-crimson transition-colors"
-                    aria-label={`Remove ${v.name}`}
-                  >
-                    <Trash2 size={15} strokeWidth={2} />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge label={v.criticality} tone={critTone(v.criticality) as any} />
+                    <Badge label={v.status.replace('_', ' ')} tone={statusTone(v.status) as any} />
+                    <Badge
+                      label={v.dpaSigned ? 'DPA signed' : 'DPA missing'}
+                      tone={v.dpaSigned ? 'success' : 'critical'}
+                    />
+                  </div>
+                </div>
+              }
+            >
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                  <div>
+                    <div className="font-semibold text-ink-muted">Service provided</div>
+                    <div className="mt-0.5 text-ink-secondary">{v.service || 'No service description'}</div>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-ink-muted">Security / Privacy contact</div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-ink-secondary">
+                      {v.dpaSigned ? (
+                        <ShieldCheck size={13} className="text-emerald" />
+                      ) : (
+                        <ShieldAlert size={13} className="text-crimson" />
+                      )}
+                      <span>{v.contact || 'No contact on file'}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-end border-t border-line pt-2.5">
+                  <Button size="sm" variant="danger" onClick={() => handleRemove(v, index)}>
+                    <Trash2 size={13} stroke="currentColor" /> Remove
+                  </Button>
                 </div>
               </div>
-
-              <div className="px-5 py-4">
-                <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wide mb-2">
-                  Service
-                </p>
-                <p className="line-clamp-2 min-h-[32px] text-sm text-slate-600 leading-relaxed">
-                  {v.service || 'No service description'}
-                </p>
-              </div>
-
-              <div className="px-5 py-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge label={v.criticality} tone={critTone(v.criticality) as any} />
-                  <Badge label={v.status.replace('_', ' ')} tone={statusTone(v.status) as any} />
-                  <Badge
-                    label={v.dpaSigned ? 'DPA signed' : 'DPA missing'}
-                    tone={v.dpaSigned ? 'success' : 'critical'}
-                  />
-                </div>
-              </div>
-
-              <div className="px-5 py-4 border-t border-line bg-white/50">
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  {v.dpaSigned ? (
-                    <ShieldCheck size={13} className="text-emerald" />
-                  ) : (
-                    <ShieldAlert size={13} className="text-crimson" />
-                  )}
-                  <span className="truncate">{v.contact || 'No contact on file'}</span>
-                </div>
-              </div>
-            </Card>
-          ))}
-        </div>
+            </ExpandableCard>
+          )}
+        />
       )}
 
       <Modal open={open} onClose={() => setOpen(false)} title="Add vendor">
@@ -255,12 +298,12 @@ export function VendorsPage() {
             onChange={(e) => setForm({ ...form, contact: e.target.value })}
             placeholder="security@vendor.com"
           />
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+          <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary">
             <input
               type="checkbox"
               checked={form.dpaSigned}
               onChange={(e) => setForm({ ...form, dpaSigned: e.target.checked })}
-              className="h-4 w-4 rounded border-line text-navy focus:ring-blue"
+              className="h-4 w-4 rounded border-line text-navy focus-ring"
             />
             Data-processing agreement signed
           </label>
@@ -275,18 +318,7 @@ export function VendorsPage() {
         </form>
       </Modal>
 
-      <ConfirmModal
-        open={!!confirmId}
-        onClose={() => setConfirmId(null)}
-        onConfirm={() => {
-          setVendors((prev) => prev.filter((v) => v.id !== confirmId));
-          setConfirmId(null);
-        }}
-        title="Remove vendor"
-        message="This removes the vendor from your register. This cannot be undone."
-        confirmLabel="Remove"
-        danger
-      />
+      <UndoToast entry={activeToast} onUndo={handleUndo} />
     </div>
   );
 }

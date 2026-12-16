@@ -82,7 +82,7 @@ export function TaskFormPage() {
   const controlOptions = (controls.data ?? []).filter((a: any) => !fwId || a.framework_controls?.framework_id === fwId);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="w-full max-w-2xl space-y-4">
       <div>
         <h1 className="text-lg font-bold text-navy">Create Task</h1>
         <p className="text-xs text-slate-600">Assign remediation work with a due date and review flow.</p>

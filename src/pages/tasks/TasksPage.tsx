@@ -1,17 +1,25 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Search, Plus, CheckSquare, ChevronRight, CalendarClock } from 'lucide-react';
+import { Search, Plus, CheckSquare, ChevronRight, CalendarClock, ArrowUpDown } from 'lucide-react';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { EmptyState, Spinner } from '@/components/ui/States';
-import { Tabs } from '@/components/ui/Tabs';
+import { EmptyState, Skeleton } from '@/components/ui/States';
+import { TabIndicator } from '@/components/motion/TabIndicator';
+import { SortableList } from '@/components/motion/SortableList';
+import { ExpandableCard } from '@/components/motion/ExpandableCard';
+import { ExpandingActionButton } from '@/components/motion/ExpandingActionButton';
+import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { fetchTasks } from '@/services/api';
+import { cleanTaskText } from '@/lib/taskMessages';
 import { taskLabel, taskTone, priorityLabel, priorityTone, fmtDate, isOverdue } from '@/lib/format';
 
 type Filter = 'mine' | 'all' | 'todo' | 'in_progress' | 'pending_review' | 'done' | 'blocked';
+type SortBy = 'due' | 'priority' | 'recent';
+
+const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 export function TasksPage() {
   const { data: orgCtx } = useCurrentOrg();
@@ -20,6 +28,7 @@ export function TasksPage() {
   const navigate = useNavigate();
 
   const [filter, setFilter] = useState<Filter>('mine');
+  const [sortBy, setSortBy] = useState<SortBy>('due');
   const [q, setQ] = useState('');
 
   const { data, isLoading, isError, refetch } = useQuery({
@@ -61,26 +70,55 @@ export function TasksPage() {
         `${t.title} ${t.description ?? ''} ${t.assignee?.full_name ?? ''}`.toLowerCase().includes(needle),
       );
     }
-    return list;
-  }, [tasks, filter, q, userId]);
 
-  if (isLoading) return <Spinner />;
+    return [...list].sort((a, b) => {
+      if (sortBy === 'due') {
+        const da = a.due_date ? new Date(a.due_date).getTime() : Number.MAX_SAFE_INTEGER;
+        const db = b.due_date ? new Date(b.due_date).getTime() : Number.MAX_SAFE_INTEGER;
+        return da - db;
+      }
+      if (sortBy === 'priority') {
+        return (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9);
+      }
+      return new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime();
+    });
+  }, [tasks, filter, q, userId, sortBy]);
+
+  if (isLoading) {
+    return (
+      <div className="space-y-5" aria-busy="true" aria-label="Loading tasks">
+        <div className="flex items-end justify-between border-b border-line pb-4">
+          <div className="space-y-2">
+            <Skeleton className="h-8 w-36" />
+            <Skeleton className="h-4 w-56" />
+          </div>
+          <Skeleton className="h-9 w-28" />
+        </div>
+        <Skeleton className="h-11 w-full" />
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-20 w-full" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b border-line pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-navy">Tasks</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            {counts.mine} assigned to you · {counts.all} total in the workspace
+          <h1 className="font-display text-2xl font-medium tracking-tight text-navy sm:text-3xl">Tasks</h1>
+          <p className="mt-1 font-mono text-xs text-ink-muted tabular-nums">
+            <AnimatedNumber value={counts.mine} /> assigned to you · {counts.all} total in workspace
           </p>
         </div>
-        <Button size="sm" onClick={() => navigate('/tasks/new')}>
-          <Plus size={15} stroke="currentColor" /> New task
-        </Button>
+        <ExpandingActionButton
+          icon={<Plus size={15} stroke="currentColor" />}
+          label="New task"
+          primary
+          onClick={() => navigate('/tasks/new')}
+        />
       </div>
 
-      <Tabs
+      <TabIndicator<Filter>
         tabs={[
           { id: 'mine', label: 'My open', badge: counts.mine },
           { id: 'all', label: 'All', badge: counts.all },
@@ -91,17 +129,34 @@ export function TasksPage() {
           { id: 'done', label: 'Closed', badge: counts.done },
         ]}
         active={filter}
-        onChange={(id) => setFilter(id as Filter)}
+        onChange={setFilter}
+        ariaLabel="Filter tasks"
       />
 
-      <div className="relative max-w-sm">
-        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search tasks or assignee…"
-          className="w-full rounded-lg border border-line bg-white py-2 pl-9 pr-3 text-sm text-ink placeholder:text-slate-500 focus:border-blue focus:outline-none focus:ring-2 focus:ring-blue/15"
-        />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-sm">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search tasks or assignee…"
+            className="w-full rounded-lg border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted focus-ring"
+          />
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <ArrowUpDown size={13} className="text-ink-muted" />
+          <TabIndicator<SortBy>
+            tabs={[
+              { id: 'due', label: 'Due date' },
+              { id: 'priority', label: 'Priority' },
+              { id: 'recent', label: 'Newest' },
+            ]}
+            active={sortBy}
+            onChange={setSortBy}
+            variant="pill"
+            ariaLabel="Sort tasks"
+          />
+        </div>
       </div>
 
       {isError ? (
@@ -131,52 +186,66 @@ export function TasksPage() {
           }
         />
       ) : (
-        <Card className="overflow-hidden">
-          <ul className="divide-y divide-line">
-            {visible.map((t) => {
-              const overdue = isOverdue(t.due_date) && t.status !== 'done' && t.status !== 'approved';
-              return (
-                <li key={t.id}>
-                  <Link
-                    to={`/tasks/${t.id}`}
-                    className="flex items-start gap-3 px-5 py-4 transition-colors hover:bg-slate-50"
-                  >
+        <SortableList
+          items={visible}
+          keyExtractor={(t) => t.id}
+          className="space-y-2.5"
+          renderItem={(t) => {
+            const overdue = isOverdue(t.due_date) && t.status !== 'done' && t.status !== 'approved';
+            const title = cleanTaskText(t.title) || 'Untitled task';
+            const desc = cleanTaskText(t.description) || '';
+            return (
+              <ExpandableCard
+                accessibilityLabel={`Inspect task ${title}`}
+                header={
+                  <div className="flex items-start gap-3">
                     <span
                       className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
                         t.status === 'done' || t.status === 'approved'
-                          ? 'bg-emerald2'
+                          ? 'bg-emerald'
                           : t.status === 'blocked'
                             ? 'bg-crimson'
                             : t.status === 'in_progress'
                               ? 'bg-amber2'
-                              : 'bg-blue'
+                              : 'bg-accent'
                       }`}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-medium text-navy">{t.title}</p>
+                        <p className="truncate text-sm font-semibold text-navy">{title}</p>
                         <Badge label={priorityLabel(t.priority)} tone={priorityTone(t.priority)} />
                         <Badge label={taskLabel(t.status)} tone={taskTone(t.status)} />
                       </div>
-                      <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">
-                        {t.description || 'No description'}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                        <span>{t.assignee?.full_name ?? 'Unassigned'}</span>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-ink-muted tabular-nums">
+                        <span className="font-sans">{t.assignee?.full_name ?? 'Unassigned'}</span>
                         <span className={overdue ? 'inline-flex items-center gap-1 font-semibold text-crimson' : 'inline-flex items-center gap-1'}>
-                          <CalendarClock size={12} /> {fmtDate(t.due_date)}
+                          <CalendarClock size={12} /> {t.due_date ? fmtDate(t.due_date) : 'No due date'}
                           {overdue ? ' · overdue' : ''}
                         </span>
-                        {t.risk?.title && <span>Risk: {t.risk.title}</span>}
                       </div>
                     </div>
-                    <ChevronRight size={15} className="mt-1 shrink-0 text-slate-500" />
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
+                  </div>
+                }
+              >
+                <div className="space-y-3">
+                  <p className="text-xs leading-relaxed text-ink-secondary">
+                    {desc || 'No description recorded for this task.'}
+                  </p>
+                  {t.risk?.title && (
+                    <p className="text-xs text-ink-muted">
+                      Linked risk: <span className="font-semibold text-navy">{t.risk.title}</span>
+                    </p>
+                  )}
+                  <div className="flex justify-end border-t border-line pt-2.5">
+                    <Button size="sm" variant="secondary" onClick={() => navigate(`/tasks/${t.id}`)}>
+                      Open task <ChevronRight size={13} />
+                    </Button>
+                  </div>
+                </div>
+              </ExpandableCard>
+            );
+          }}
+        />
       )}
     </div>
   );

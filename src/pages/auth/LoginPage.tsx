@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ShieldCheck } from 'lucide-react';
+import { AegisMark } from '@/components/brand/AegisMark';
 import { supabase } from '@/lib/supabase';
 import { Button } from '@/components/ui/Button';
 import { Input, PasswordInput } from '@/components/ui/Input';
@@ -41,32 +41,28 @@ export function LoginPage() {
         <div className="mb-6 flex flex-col items-start">
           <Link
             to="/"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/');
-            }}
-            className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-navy text-white hover:bg-navy/90 transition-colors cursor-pointer"
+            className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-navy/15 bg-navy text-white transition-colors hover:bg-navy-dark focus-ring"
           >
-            <ShieldCheck size={30} stroke="currentColor" />
+            <AegisMark size={24} />
           </Link>
-          <h1 className="text-xl font-bold text-navy">AEGIS GRC</h1>
-          <p className="mt-0.5 text-xs text-slate-600">Governance, Risk & Compliance — Simplified</p>
+          <h1 className="font-display text-2xl font-medium tracking-tight text-navy">AEGIS GRC</h1>
+          <p className="mt-0.5 text-xs text-ink-secondary">Governance, Risk &amp; Compliance — Deterministic Workspace</p>
         </div>
 
         <form onSubmit={submit} className="card space-y-4 p-6">
-          <h2 className="text-base font-bold text-navy">Sign In</h2>
+          <h2 className="font-display text-lg font-medium text-navy">Sign In</h2>
           <Input label="Work Email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" />
           <PasswordInput label="Password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
-          {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-crimson">{error}</p>}
-          {info && <p className="rounded-lg bg-blue-light px-3 py-2 text-xs font-medium text-blue-dark">{info}</p>}
+          {error && <p className="rounded-lg border border-crimson/25 bg-crimson-light px-3 py-2 text-xs font-medium text-crimson">{error}</p>}
+          {info && <p className="rounded-lg border border-accent/25 bg-accent-light px-3 py-2 text-xs font-medium text-accent-dark">{info}</p>}
           <Button type="submit" loading={loading} className="w-full">Sign In</Button>
           <div className="flex items-center justify-between text-xs">
-            <Link to="/reset-password" className="font-semibold text-blue hover:underline">Forgot password?</Link>
-            <Link to="/signup" className="font-semibold text-blue hover:underline">Create a new workspace</Link>
+            <Link to="/reset-password" className="font-semibold text-accent hover:underline">Forgot password?</Link>
+            <Link to="/signup" className="font-semibold text-accent hover:underline">Create a new workspace</Link>
           </div>
         </form>
-        <p className="mt-4 text-center text-[11px] text-slate-600">
-          Demo data is labeled as sample. AEGIS GRC does not guarantee compliance or certification.
+        <p className="mt-4 text-center text-[11px] text-ink-muted">
+          AEGIS GRC provides deterministic compliance tracking and does not guarantee legal certification.
         </p>
       </div>
     </div>

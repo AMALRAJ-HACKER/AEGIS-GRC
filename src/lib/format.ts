@@ -50,6 +50,7 @@ export const controlLabel = (s: string) =>
     implemented: 'Implemented',
     needs_review: 'Under Review',
     non_compliant: 'Non-Compliant',
+    not_applicable: 'Not Applicable',
   } as any)[s] ?? s;
 export const controlTone = (s: string): 'success' | 'warning' | 'critical' | 'info' | 'default' =>
   s === 'implemented'

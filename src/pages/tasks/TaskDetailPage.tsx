@@ -54,7 +54,7 @@ export function TaskDetailPage() {
   const isAssignee = task.assigned_to === userId;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="w-full max-w-4xl space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <nav className="mb-1 text-[11px] text-slate-600"><Link to="/tasks" className="hover:text-blue">Tasks</Link> / Task Detail</nav>

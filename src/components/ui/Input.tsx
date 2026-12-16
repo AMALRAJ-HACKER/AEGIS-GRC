@@ -1,4 +1,5 @@
 import { useState, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { MorphIcon } from '@/components/motion/MorphIcon';
 
 const FIELD = 'w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm text-ink placeholder:text-slate-500 focus-ring focus:border-blue';
 
@@ -23,13 +24,14 @@ export function PasswordInput({ label, error, hint, ...rest }: InputHTMLAttribut
   const [show, setShow] = useState(false);
   const input = (
     <div className="relative">
-      <input {...rest} type={show ? 'text' : 'password'} className={`${FIELD} pr-12`} />
+      <input {...rest} type={show ? 'text' : 'password'} className={`${FIELD} pr-10`} />
       <button
         type="button"
         onClick={() => setShow((s) => !s)}
-        className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-blue hover:underline"
+        aria-label={show ? 'Hide password' : 'Show password'}
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:text-navy focus-ring"
       >
-        {show ? 'HIDE' : 'SHOW'}
+        <MorphIcon pair="eye" active={show} size={16} />
       </button>
     </div>
   );

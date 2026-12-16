@@ -98,7 +98,7 @@ export function RiskFormPage() {
   };
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="w-full max-w-2xl space-y-4">
       <div>
         <h1 className="text-lg font-bold text-navy">{riskId ? 'Edit Risk' : 'New Risk'}</h1>
         <p className="text-xs text-slate-600">Score likelihood × impact to derive the inherent severity.</p>
