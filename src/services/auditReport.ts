@@ -7,7 +7,7 @@ import {
   buildAuditReport, buildAuditReportCsv, buildAuditReportHtml, type AuditReport, type ReportCheckResultInput,
   type ReportEvidenceInput,
 } from '@/lib/auditReport';
-import { fetchControls, fetchFrameworkScope } from '@/services/api';
+import { fetchControls, fetchFrameworkScope, isSchemaBehind } from '@/services/api';
 
 const INDIA_SLUGS = new Set(['dpdp-act', 'cert-in']);
 
@@ -17,16 +17,23 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 async function fetchEvidenceDetail(orgId: string): Promise<Map<string, ReportEvidenceInput[]>> {
-  const { data, error } = await supabase
+  const base = 'id, title, status, expiry_date, created_at, source, sha256_hash, captured_at, organization_id';
+  const withReview = `${base}, file_sha256, reviewed_at, self_reviewed, reviewer:profiles!evidence_reviewed_by_fkey(full_name)`;
+  const query = (cols: string) => supabase
     .from('evidence_control_links')
-    .select('control_assessment_id, evidence:evidence!inner(id, title, status, expiry_date, created_at, source, sha256_hash, captured_at, organization_id)')
+    .select(`control_assessment_id, evidence:evidence!inner(${cols})`)
     .eq('evidence.organization_id', orgId);
+  let { data, error } = await query(withReview);
+  // Review columns arrive with migration 0026.
+  if (error && (isSchemaBehind(error) || error.code === 'PGRST200')) ({ data, error } = await query(base));
   if (error) throw error;
   const map = new Map<string, ReportEvidenceInput[]>();
   (data ?? []).forEach((l: any) => {
     if (!l.control_assessment_id || !l.evidence) return;
     const list = map.get(l.control_assessment_id) ?? [];
-    if (!list.some((e) => e.id === l.evidence.id)) list.push(l.evidence);
+    if (!list.some((e) => e.id === l.evidence.id)) {
+      list.push({ ...l.evidence, reviewer_name: l.evidence.reviewer?.full_name ?? null });
+    }
     map.set(l.control_assessment_id, list);
   });
   return map;

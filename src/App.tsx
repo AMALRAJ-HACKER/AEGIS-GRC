@@ -43,6 +43,7 @@ import { ProfilePage } from '@/pages/ProfilePage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { IncidentsPage } from '@/pages/incidents/IncidentsPage';
+import { MyWorkPage } from '@/pages/MyWorkPage';
 import { IncidentDetailPage } from '@/pages/incidents/IncidentDetailPage';
 import { PrivacyRequestsPage } from '@/pages/privacy/PrivacyRequestsPage';
 import { PrivacyRequestDetailPage } from '@/pages/privacy/PrivacyRequestDetailPage';
@@ -119,6 +120,7 @@ export default function App() {
           <Route path="/onboarding" element={<Protected><OnboardingPage /></Protected>} />
           <Route element={<Protected><AppShell /></Protected>}>
             <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/my-work" element={<MyWorkPage />} />
             <Route path="/frameworks" element={<FrameworksPage />} />
             <Route path="/frameworks/add" element={<AddFrameworkPage />} />
             <Route path="/controls" element={<ControlsPage />} />

@@ -13,6 +13,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { useCurrentOrg } from '@/hooks/useOrg';
+import { EvidenceReviewPanel } from '@/components/evidence/EvidenceReviewPanel';
 import { fetchEvidenceItem, signedEvidenceUrl, deleteEvidence } from '@/services/api';
 import { fetchEvidenceChecks } from '@/services/checkEngine';
 import { fetchEvidenceExtract, saveEvidenceExtract, matchEvidence } from '@/services/agents';
@@ -195,6 +196,8 @@ export function EvidenceDetailPage() {
             : `${fmtBytes(item.file_size)} · Uploaded ${fmtDate(item.created_at)}`}
         </p>
       </div>
+
+      {!isAutomated && <EvidenceReviewPanel item={item} />}
 
       {isAutomated ? (
         <AutomatedEvidence key={item.id} item={item} orgId={orgId} />

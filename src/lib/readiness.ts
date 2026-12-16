@@ -2,8 +2,9 @@
 //
 // A control counts towards the score only when it is VERIFIED:
 //   status is "implemented" AND it is backed by proof — at least one linked
-//   evidence item that is not rejected or expired, or automated checks that
-//   are all passing. For controls checks only partly cover
+//   evidence item that a reviewer has APPROVED and that has not expired, or
+//   automated checks that are all passing. Evidence still waiting for review
+//   makes the control "awaiting review", not verified. For controls checks only partly cover
 //   (automationCoverage "partial", e.g. DPDP s.8(5)) passing checks are
 //   supporting evidence, not proof: a linked document is still required.
 // "Not applicable" controls are excluded from the denominator. A control
@@ -18,6 +19,7 @@ export interface EvidenceLite {
 export type Readiness =
   | 'verified'
   | 'needs_evidence'
+  | 'awaiting_review'
   | 'failing'
   | 'in_progress'
   | 'not_started'
@@ -41,13 +43,18 @@ export function isEvidenceCurrent(e: EvidenceLite, today: Date = new Date()): bo
   return true;
 }
 
+/** Current evidence that a reviewer has approved (automated evidence is approved when captured). */
+export function isEvidenceAccepted(e: EvidenceLite, today: Date = new Date()): boolean {
+  return e.status === 'approved' && isEvidenceCurrent(e, today);
+}
+
 export function controlReadiness(c: ReadinessInput, today: Date = new Date()): Readiness {
   if (c.status === 'not_applicable') return 'not_applicable';
   if (c.status === 'non_compliant' || c.automatedStatus === 'failing') return 'failing';
   if (c.status === 'implemented') {
     const automationProves = c.automatedStatus === 'passing' && c.automationCoverage !== 'partial';
-    const hasProof = automationProves || c.evidence.some((e) => isEvidenceCurrent(e, today));
-    return hasProof ? 'verified' : 'needs_evidence';
+    if (automationProves || c.evidence.some((e) => isEvidenceAccepted(e, today))) return 'verified';
+    return c.evidence.some((e) => isEvidenceCurrent(e, today)) ? 'awaiting_review' : 'needs_evidence';
   }
   if (c.status === 'not_started') return 'not_started';
   return 'in_progress'; // in_progress, needs_review
@@ -58,6 +65,7 @@ export interface ReadinessSummary {
   applicable: number;
   verified: number;
   needsEvidence: number;
+  awaitingReview: number;
   failing: number;
   inProgress: number;
   notStarted: number;
@@ -68,13 +76,14 @@ export interface ReadinessSummary {
 
 export function summarizeReadiness(rows: ReadinessInput[], today: Date = new Date()): ReadinessSummary {
   const s: ReadinessSummary = {
-    total: rows.length, applicable: 0, verified: 0, needsEvidence: 0, failing: 0,
+    total: rows.length, applicable: 0, verified: 0, needsEvidence: 0, awaitingReview: 0, failing: 0,
     inProgress: 0, notStarted: 0, notApplicable: 0, score: 0,
   };
   for (const r of rows) {
     switch (controlReadiness(r, today)) {
       case 'verified': s.verified++; break;
       case 'needs_evidence': s.needsEvidence++; break;
+      case 'awaiting_review': s.awaitingReview++; break;
       case 'failing': s.failing++; break;
       case 'in_progress': s.inProgress++; break;
       case 'not_started': s.notStarted++; break;
@@ -89,6 +98,7 @@ export function summarizeReadiness(rows: ReadinessInput[], today: Date = new Dat
 export const READINESS_LABEL: Record<Readiness, string> = {
   verified: 'Verified',
   needs_evidence: 'Needs evidence',
+  awaiting_review: 'Awaiting review',
   failing: 'Failing',
   in_progress: 'In progress',
   not_started: 'Not started',
@@ -98,6 +108,7 @@ export const READINESS_LABEL: Record<Readiness, string> = {
 export const READINESS_TONE: Record<Readiness, 'success' | 'warning' | 'critical' | 'info' | 'neutral'> = {
   verified: 'success',
   needs_evidence: 'warning',
+  awaiting_review: 'info',
   failing: 'critical',
   in_progress: 'info',
   not_started: 'neutral',

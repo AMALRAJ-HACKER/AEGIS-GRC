@@ -113,3 +113,33 @@ describe('rendering', () => {
     expect(buildAuditReportCsv(r).split('\r\n')).toHaveLength(2 + 5);
   });
 });
+
+describe('review workflow in the report', () => {
+  const r = buildAuditReport({
+    organizationName: 'A', framework: { id: 'f', name: 'SOC 2' }, generatedBy: 'x', generatedAt: now,
+    controls: [
+      ctl('CC6.1', { readiness: 'awaiting_review' }),
+      ctl('CC6.2', { nextReviewDue: '2026-12-01', lastReviewedAt: '2025-12-01T00:00:00Z' }),
+      ctl('CC6.3', { nextReviewDue: '2027-03-01' }),
+    ],
+    evidenceByAssessment: new Map([
+      ['a-CC6.2', [{ id: 'e', title: 'Access review', status: 'approved', expiry_date: null, created_at: '2026-11-01T00:00:00Z', source: 'manual', sha256_hash: null, file_sha256: 'e'.repeat(64), captured_at: null, reviewed_at: '2026-11-02T00:00:00Z', reviewer_name: 'Bala', self_reviewed: true }]],
+    ]),
+    checkResults: [],
+  });
+
+  it('counts evidence awaiting review and overdue reviews as open items', () => {
+    expect(r.summary).toMatchObject({ awaitingReview: 1, reviewsOverdue: 1 });
+    const issues = r.exceptions.map((e) => `${e.code}: ${e.issue}`);
+    expect(issues).toContain('CC6.1: Evidence is linked but has not been approved by a reviewer.');
+    expect(issues).toContain('CC6.2: Periodic review overdue since 2026-12-01.');
+    expect(issues.some((i) => i.startsWith('CC6.3: Periodic'))).toBe(false);
+  });
+
+  it('shows who reviewed uploaded evidence and the file fingerprint', () => {
+    const ev = r.controls.find((c) => c.code === 'CC6.2')!.evidence[0];
+    expect(ev).toMatchObject({ reviewedBy: 'Bala', selfReviewed: true, sha256: 'e'.repeat(64) });
+    expect(buildAuditReportHtml(r, 'x')).toContain('reviewed by Bala');
+    expect(buildAuditReportHtml(r, 'x')).toContain('(self-reviewed)');
+  });
+});

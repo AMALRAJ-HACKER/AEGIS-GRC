@@ -36,6 +36,8 @@ export interface ReportControlInput {
   notes: string | null;
   evidenceGuidance: string | null;
   automationCoverage: 'full' | 'partial' | null;
+  lastReviewedAt?: string | null;
+  nextReviewDue?: string | null;
 }
 
 export interface ReportEvidenceInput {
@@ -47,6 +49,11 @@ export interface ReportEvidenceInput {
   source: string | null;
   sha256_hash: string | null;
   captured_at: string | null;
+  /** SHA-256 of an uploaded file (migration 0026). */
+  file_sha256?: string | null;
+  reviewed_at?: string | null;
+  reviewer_name?: string | null;
+  self_reviewed?: boolean | null;
 }
 
 export interface ReportCheckResultInput {
@@ -101,6 +108,7 @@ export interface AuditReportInput {
 export interface AuditEvidence {
   title: string; status: string; current: boolean; addedAt: string | null; expiry: string | null;
   expiringSoon: boolean; source: string; sha256: string | null;
+  reviewedBy: string | null; reviewedAt: string | null; selfReviewed: boolean;
 }
 
 export interface AuditCheck {
@@ -112,6 +120,7 @@ export interface AuditControl {
   code: string; title: string; category: string; status: string; readiness: Readiness; readinessLabel: string;
   owner: string | null; reviewFrequency: string | null; lastUpdated: string | null; naReason: string | null; notes: string | null;
   automationCoverage: 'full' | 'partial' | null; evidence: AuditEvidence[]; checks: AuditCheck[];
+  lastReviewedAt: string | null; nextReviewDue: string | null; reviewOverdue: boolean;
 }
 
 export type ExceptionSeverity = 'high' | 'medium' | 'low';
@@ -136,7 +145,8 @@ export interface AuditReport {
     generatedAt: string; generatedBy: string;
   };
   summary: {
-    total: number; applicable: number; verified: number; needsEvidence: number; failing: number; inProgress: number;
+    total: number; applicable: number; verified: number; needsEvidence: number; awaitingReview: number; failing: number; inProgress: number;
+    reviewsOverdue: number;
     notStarted: number; notApplicable: number; score: number; owned: number; evidenceItems: number; currentEvidence: number;
     expiringSoon: number; checksPassing: number; checksFailing: number; checksUnknown: number;
   };
@@ -194,7 +204,10 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
           addedAt: e.captured_at ?? e.created_at, expiry: e.expiry_date,
           expiringSoon: !!(current && end && end <= soon),
           source: e.source === 'manual' || !e.source ? 'Uploaded' : 'Automated',
-          sha256: e.sha256_hash ?? null,
+          sha256: e.sha256_hash ?? e.file_sha256 ?? null,
+          reviewedBy: e.source === 'manual' || !e.source ? (e.reviewer_name ? clean(e.reviewer_name) : null) : 'Automated capture',
+          reviewedAt: e.reviewed_at ?? null,
+          selfReviewed: !!e.self_reviewed,
         };
       }).sort((a, b) => Number(b.current) - Number(a.current) || String(b.addedAt).localeCompare(String(a.addedAt)));
 
@@ -214,6 +227,9 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
         reviewFrequency: c.reviewFrequency ? REVIEW_FREQUENCY_LABEL[c.reviewFrequency] ?? c.reviewFrequency : null,
         lastUpdated: c.updatedAt, naReason: c.naReason ? clean(c.naReason) : null, notes: c.notes ? clean(c.notes) : null,
         automationCoverage: c.automationCoverage, evidence, checks,
+        lastReviewedAt: c.lastReviewedAt ?? null,
+        nextReviewDue: c.nextReviewDue ?? null,
+        reviewOverdue: !!(c.nextReviewDue && c.readiness !== 'not_applicable' && new Date(`${c.nextReviewDue.slice(0, 10)}T23:59:59+05:30`) < now),
       };
     });
 
@@ -236,9 +252,16 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
     } else if (c.readiness === 'needs_evidence') {
       exceptions.push({ code: c.code, title: c.title, severity: 'high', owner: c.owner,
         issue: c.evidence.length ? 'Marked implemented, but all linked evidence is rejected or expired.' : 'Marked implemented, but no evidence is linked.' });
+    } else if (c.readiness === 'awaiting_review') {
+      exceptions.push({ code: c.code, title: c.title, severity: 'medium', owner: c.owner,
+        issue: 'Evidence is linked but has not been approved by a reviewer.' });
     } else if (c.readiness === 'not_started' || c.readiness === 'in_progress') {
       exceptions.push({ code: c.code, title: c.title, severity: 'medium', owner: c.owner,
         issue: c.readiness === 'not_started' ? 'Not started.' : 'Implementation in progress.' });
+    }
+    if (c.reviewOverdue) {
+      exceptions.push({ code: c.code, title: c.title, severity: 'medium', owner: c.owner,
+        issue: `Periodic review overdue since ${c.nextReviewDue}.` });
     }
     if (!c.owner) {
       exceptions.push({ code: c.code, title: c.title, severity: 'low', owner: null, issue: 'No owner assigned.' });
@@ -273,6 +296,8 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
       applicable: applicable.length,
       verified,
       needsEvidence: count('needs_evidence'),
+      awaitingReview: count('awaiting_review'),
+      reviewsOverdue: controls.filter((c) => c.reviewOverdue).length,
       failing: count('failing'),
       inProgress: count('in_progress'),
       notStarted: count('not_started'),
@@ -355,7 +380,7 @@ export function reportDate(v: string | null | undefined, withTime = false): stri
 }
 
 const READINESS_CLASS: Record<Readiness, string> = {
-  verified: 'ok', needs_evidence: 'warn', failing: 'bad', in_progress: 'info', not_started: 'muted', not_applicable: 'muted',
+  verified: 'ok', needs_evidence: 'warn', awaiting_review: 'info', failing: 'bad', in_progress: 'info', not_started: 'muted', not_applicable: 'muted',
 };
 const STATUS_TEXT: Record<string, string> = {
   implemented: 'Implemented', in_progress: 'In progress', not_started: 'Not started', needs_review: 'Needs review',
@@ -386,14 +411,14 @@ export function buildAuditReportHtml(r: AuditReport, fingerprint: string): strin
 
   const controlHtml = r.controls.map((c) => {
     const ev = c.evidence.length
-      ? `<ul>${c.evidence.map((e) => `<li class="${e.current ? '' : 'stale'}">${esc(e.title)} <span class="small">· ${esc(e.source)} ${esc(reportDate(e.addedAt))} · ${esc(e.status)}${e.expiry ? ` · expires ${esc(reportDate(e.expiry))}` : ''}${e.current ? '' : ' · <b>not current</b>'}${e.sha256 ? ` · <span class="mono">sha256 ${esc(e.sha256.slice(0, 16))}…</span>` : ''}</span></li>`).join('')}</ul>`
+      ? `<ul>${c.evidence.map((e) => `<li class="${e.current ? '' : 'stale'}">${esc(e.title)} <span class="small">· ${esc(e.source)} ${esc(reportDate(e.addedAt))} · ${esc(e.status)}${e.expiry ? ` · expires ${esc(reportDate(e.expiry))}` : ''}${e.current ? '' : ' · <b>not current</b>'}${e.reviewedBy && e.reviewedBy !== 'Automated capture' ? ` · reviewed by ${esc(e.reviewedBy)}${e.reviewedAt ? ` ${esc(reportDate(e.reviewedAt))}` : ''}${e.selfReviewed ? ' (self-reviewed)' : ''}` : ''}${e.sha256 ? ` · <span class="mono">sha256 ${esc(e.sha256.slice(0, 16))}…</span>` : ''}</span></li>`).join('')}</ul>`
       : '<p class="small">No evidence linked.</p>';
     const ck = c.checks.length
       ? `<ul>${c.checks.map((k) => `<li><span class="pill ${k.result === 'pass' ? 'ok' : k.result === 'fail' ? 'bad' : 'muted'}">${k.result}</span> ${esc(k.name)}${k.target ? ` <span class="small">(${esc(k.target)})</span>` : ''} <span class="small">· ${esc(reportDate(k.evaluatedAt, true))} · rule ${esc(k.ruleVersion)}${k.result === 'fail' && k.reason ? ` · ${esc(k.reason)}` : ''}</span></li>`).join('')}</ul>${c.automationCoverage === 'partial' ? '<p class="small">These checks support part of this control; they are not treated as proof on their own.</p>' : ''}`
       : '';
     return `<div class="ctl">
   <div class="ctl-h"><span class="mono">${esc(c.code)}</span> <b>${esc(c.title)}</b><span class="pill ${READINESS_CLASS[c.readiness]}">${esc(c.readinessLabel)}</span></div>
-  <div class="small">${esc(c.category)} · Status: ${esc(STATUS_TEXT[c.status] ?? c.status)} · Owner: ${esc(c.owner) || '<span class="bad-t">unassigned</span>'}${c.reviewFrequency ? ` · ${esc(c.reviewFrequency)}` : ''} · Last updated ${esc(reportDate(c.lastUpdated))}</div>
+  <div class="small">${esc(c.category)} · Status: ${esc(STATUS_TEXT[c.status] ?? c.status)} · Owner: ${esc(c.owner) || '<span class="bad-t">unassigned</span>'}${c.reviewFrequency ? ` · ${esc(c.reviewFrequency)}` : ''} · Last updated ${esc(reportDate(c.lastUpdated))}${c.readiness !== 'not_applicable' ? ` · Last reviewed ${esc(reportDate(c.lastReviewedAt))}${c.nextReviewDue ? ` · next review ${c.reviewOverdue ? '<span class="bad-t">' : ''}${esc(reportDate(c.nextReviewDue))}${c.reviewOverdue ? ' (overdue)</span>' : ''}` : ''}` : ''}</div>
   ${c.readiness === 'not_applicable' ? `<p><b>Not applicable:</b> ${esc(c.naReason) || 'no reason recorded'}</p>` : `${c.notes ? `<p class="notes">${esc(c.notes)}</p>` : ''}<div class="sub">Evidence</div>${ev}${ck ? `<div class="sub">Automated checks (latest result)</div>${ck}` : ''}`}
 </div>`;
   }).join('');
@@ -457,7 +482,7 @@ ${q.byType.length ? `<tr><td>By type</td><td>${q.byType.map((t) => `${esc(t.labe
 <h1>${esc(r.meta.framework)}</h1>
 <p class="small">Version ${esc(r.meta.version)} · Generated ${esc(reportDate(r.meta.generatedAt, true))} by ${esc(r.meta.generatedBy)}</p>
 
-<div class="note">This report is ${esc(r.meta.organization)}’s self-assessment, produced from live data in AEGIS GRC. It is not an audit opinion or a certification. A control counts as <b>Verified</b> only when it is marked implemented <i>and</i> backed by current evidence or passing automated checks.</div>
+<div class="note">This report is ${esc(r.meta.organization)}’s self-assessment, produced from live data in AEGIS GRC. It is not an audit opinion or a certification. A control counts as <b>Verified</b> only when it is marked implemented <i>and</i> backed by current evidence approved by a reviewer, or by passing automated checks.</div>
 
 <h2>1. Summary</h2>
 <div class="tiles">
@@ -465,10 +490,13 @@ ${q.byType.length ? `<tr><td>By type</td><td>${q.byType.map((t) => `${esc(t.labe
   ${tile('Verified controls', `${s.verified} / ${s.applicable}`, 'ok')}
   ${tile('Failing', s.failing, s.failing ? 'bad' : '')}
   ${tile('Implemented, needs evidence', s.needsEvidence, s.needsEvidence ? 'warn' : '')}
+  ${tile('Evidence awaiting review', s.awaitingReview, s.awaitingReview ? 'warn' : '')}
   ${tile('In progress', s.inProgress)}
   ${tile('Not started', s.notStarted)}
   ${tile('Not applicable (with reason)', s.notApplicable)}
   ${tile('Controls with an owner', pct(s.owned, s.applicable))}
+  ${tile('Periodic reviews overdue', s.reviewsOverdue, s.reviewsOverdue ? 'bad' : '')}
+  ${tile('Evidence items, current', `${s.currentEvidence} / ${s.evidenceItems}`)}
 </div>
 <table><tbody>
 <tr><td>Controls in framework</td><td>${s.total}</td></tr>
@@ -506,14 +534,15 @@ function csvCell(v: unknown): string {
 export function buildAuditReportCsv(r: AuditReport): string {
   const header = [
     'control', 'title', 'category', 'status', 'readiness', 'owner', 'review', 'last_updated', 'not_applicable_reason',
-    'current_evidence', 'evidence', 'automated_checks', 'notes',
+    'current_evidence', 'evidence', 'automated_checks', 'last_reviewed', 'next_review_due', 'notes',
   ];
   const rows = r.controls.map((c) => [
     c.code, c.title, c.category, STATUS_TEXT[c.status] ?? c.status, c.readinessLabel, c.owner ?? '', c.reviewFrequency ?? '',
     c.lastUpdated ? c.lastUpdated.slice(0, 10) : '', c.naReason ?? '',
     c.evidence.filter((e) => e.current).length,
-    c.evidence.map((e) => `${e.title} [${e.status}${e.expiry ? `, expires ${e.expiry}` : ''}${e.sha256 ? `, sha256 ${e.sha256}` : ''}]`).join(' | '),
+    c.evidence.map((e) => `${e.title} [${e.status}${e.expiry ? `, expires ${e.expiry}` : ''}${e.sha256 ? `, sha256 ${e.sha256}` : ''}${e.reviewedBy ? `, reviewed by ${e.reviewedBy}` : ''}]`).join(' | '),
     c.checks.map((k) => `${k.name}: ${k.result} (${k.evaluatedAt.slice(0, 10)})`).join(' | '),
+    c.lastReviewedAt ? c.lastReviewedAt.slice(0, 10) : '', c.nextReviewDue ?? '',
     c.notes ?? '',
   ]);
   return [

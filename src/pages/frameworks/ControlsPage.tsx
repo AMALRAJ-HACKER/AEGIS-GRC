@@ -17,6 +17,7 @@ import { exportAuditReport } from '@/services/auditReport';
 import { READINESS_LABEL, READINESS_TONE, type Readiness } from '@/lib/readiness';
 import { isAnalyst } from '@/lib/permissions';
 import { ScopeModal } from '@/components/frameworks/ScopeModal';
+import { BulkOwnerModal } from '@/components/frameworks/BulkOwnerModal';
 
 type Filter = 'all' | Readiness;
 
@@ -25,10 +26,11 @@ type SortBy = 'code' | 'status';
 const READINESS_RANK: Record<Readiness, number> = {
   failing: 0,
   needs_evidence: 1,
-  in_progress: 2,
-  not_started: 3,
-  verified: 4,
-  not_applicable: 5,
+  awaiting_review: 2,
+  in_progress: 3,
+  not_started: 4,
+  verified: 5,
+  not_applicable: 6,
 };
 
 const byCode = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
@@ -46,6 +48,7 @@ export function ControlsPage() {
   const [packBusy, setPackBusy] = useState(false);
   const [packError, setPackError] = useState<string | null>(null);
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [ownersOpen, setOwnersOpen] = useState(false);
   const role = orgCtx?.role ?? 'staff';
 
   const stats = useQuery({
@@ -65,7 +68,7 @@ export function ControlsPage() {
 
   const counts = useMemo(() => {
     const base: Record<Filter, number> = {
-      all: controls.length, verified: 0, needs_evidence: 0, failing: 0, in_progress: 0, not_started: 0, not_applicable: 0,
+      all: controls.length, verified: 0, needs_evidence: 0, awaiting_review: 0, failing: 0, in_progress: 0, not_started: 0, not_applicable: 0,
     };
     controls.forEach((c) => { base[c.readiness as Readiness] += 1; });
     return base;
@@ -213,6 +216,11 @@ export function ControlsPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {isAnalyst(role) && controls.length > 0 && (
+            <Button size="sm" variant="secondary" onClick={() => setOwnersOpen(true)} title="Assign one owner to many controls">
+              Owners{controls.filter((c) => !c.ownerId && c.readiness !== 'not_applicable').length ? ` (${controls.filter((c) => !c.ownerId && c.readiness !== 'not_applicable').length} unowned)` : ''}
+            </Button>
+          )}
           {framework?.support_level === 'core' && (
             <Button size="sm" variant="secondary" onClick={() => setScopeOpen(true)} title="Choose which optional parts of this framework apply">
               Scope
@@ -242,6 +250,7 @@ export function ControlsPage() {
           { id: 'all', label: 'All', badge: counts.all },
           { id: 'verified', label: 'Verified', badge: counts.verified },
           { id: 'needs_evidence', label: 'Needs evidence', badge: counts.needs_evidence },
+          { id: 'awaiting_review', label: 'Awaiting review', badge: counts.awaiting_review },
           { id: 'failing', label: 'Failing', badge: counts.failing },
           { id: 'in_progress', label: 'In progress', badge: counts.in_progress },
           { id: 'not_started', label: 'Not started', badge: counts.not_started },
@@ -340,6 +349,9 @@ export function ControlsPage() {
           frameworkName={framework.name}
           canEdit={isAnalyst(role)}
         />
+      )}
+      {ownersOpen && (
+        <BulkOwnerModal open onClose={() => setOwnersOpen(false)} controls={controls} frameworkName={framework?.name ?? ''} />
       )}
     </div>
   );

@@ -25,9 +25,16 @@ describe('controlReadiness', () => {
     expect(controlReadiness({ status: 'implemented', evidence: [{ status: 'approved' }] }, today)).toBe('verified');
     expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', evidence: [] }, today)).toBe('verified');
   });
+  it('waits for a reviewer before uploaded evidence counts', () => {
+    expect(controlReadiness({ status: 'implemented', evidence: [{ status: 'pending' }] }, today)).toBe('awaiting_review');
+    expect(controlReadiness({ status: 'implemented', evidence: [{ status: 'pending' }, { status: 'approved' }] }, today)).toBe('verified');
+    expect(controlReadiness({ status: 'implemented', evidence: [{ status: 'approved', expiry_date: '2026-01-01' }, { status: 'pending' }] }, today)).toBe('awaiting_review');
+    expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', automationCoverage: 'partial', evidence: [{ status: 'pending' }] }, today)).toBe('awaiting_review');
+  });
+
   it('does not treat passing checks as proof for partial-coverage controls', () => {
     expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', automationCoverage: 'partial', evidence: [] }, today)).toBe('needs_evidence');
-    expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', automationCoverage: 'partial', evidence: [{ status: 'pending' }] }, today)).toBe('verified');
+    expect(controlReadiness({ status: 'implemented', automatedStatus: 'passing', automationCoverage: 'partial', evidence: [{ status: 'approved' }] }, today)).toBe('verified');
   });
   it('flags failing automation even when marked implemented', () => {
     expect(controlReadiness({ status: 'implemented', automatedStatus: 'failing', evidence: [{ status: 'approved' }] }, today)).toBe('failing');

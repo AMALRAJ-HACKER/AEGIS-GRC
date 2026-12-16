@@ -15,6 +15,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { useCurrentOrg } from '@/hooks/useOrg';
+import { ControlReviewCard } from '@/components/frameworks/ControlReviewCard';
 import {
   fetchControls,
   fetchControlActivity,
@@ -335,7 +336,13 @@ export function ControlDetailPage() {
           {control.readiness === 'needs_evidence' && (
             <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
               Marked implemented, but nothing proves it yet. It counts towards your score once current evidence is
-              linked or its automated checks pass.
+              linked and approved, or its automated checks pass.
+            </p>
+          )}
+          {control.readiness === 'awaiting_review' && (
+            <p className="mt-2 rounded-lg border border-accent/25 bg-accent-light px-3 py-2 text-xs text-accent-dark">
+              Evidence is linked but no reviewer has approved it yet. It counts towards your score once someone other than
+              the uploader approves it.
             </p>
           )}
           {control.status === 'not_applicable' && (
@@ -395,6 +402,8 @@ export function ControlDetailPage() {
           </div>
         </Card>
       )}
+
+      {assessmentId && control.status !== 'not_applicable' && <ControlReviewCard control={control} />}
 
       {/* Automated Checks */}
       {(registeredChecks.length > 0 || scanHistory.length > 0) && (
@@ -639,7 +648,13 @@ export function ControlDetailPage() {
                       <Badge label="Automated" tone="info" />
                     )
                   ) : (
-                    <Badge label={healthLabel(health)} tone={healthTone(health)} />
+                    <>
+                      <Badge
+                        label={e.status === 'approved' ? 'Approved' : e.status === 'rejected' ? 'Rejected' : e.status === 'expired' ? 'Expired' : 'Awaiting review'}
+                        tone={e.status === 'approved' ? 'success' : e.status === 'rejected' || e.status === 'expired' ? 'critical' : 'info'}
+                      />
+                      <Badge label={healthLabel(health)} tone={healthTone(health)} />
+                    </>
                   )}
                 </div>
               </div>

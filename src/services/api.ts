@@ -23,22 +23,31 @@ export interface FrameworkStat {
  * (migration 0023 not applied yet). Callers retry with the pre-0023 columns
  * so the app keeps working until the migration runs.
  */
-function isSchemaBehind(error: any): boolean {
+export function isSchemaBehind(error: any): boolean {
   return ['42703', '42P01', 'PGRST204', 'PGRST205'].includes(error?.code);
 }
 
 /** Evidence linked to the org's control assessments, keyed by assessment id. */
 async function fetchEvidenceByAssessment(orgId: string): Promise<Map<string, EvidenceLite[]>> {
-  const { data, error } = await supabase
+  const query = (cols: string) => supabase
     .from('evidence_control_links')
-    .select('control_assessment_id, evidence:evidence!inner(id, status, expiry_date, organization_id)')
+    .select(`control_assessment_id, evidence:evidence!inner(${cols})`)
     .eq('evidence.organization_id', orgId);
+  let { data, error } = await query('id, status, expiry_date, organization_id, reviewed_at');
+  // Before migration 0026 nobody can approve evidence, so keep the earlier rule
+  // (pending evidence counts) rather than zeroing every score.
+  let legacy = false;
+  if (isSchemaBehind(error)) {
+    legacy = true;
+    ({ data, error } = await query('id, status, expiry_date, organization_id'));
+  }
   if (error) throw error;
   const map = new Map<string, EvidenceLite[]>();
   (data ?? []).forEach((l: any) => {
     if (!l.control_assessment_id || !l.evidence) return;
     const list = map.get(l.control_assessment_id) ?? [];
-    list.push({ status: l.evidence.status, expiry_date: l.evidence.expiry_date });
+    const status = legacy && l.evidence.status === 'pending' ? 'approved' : l.evidence.status;
+    list.push({ status, expiry_date: l.evidence.expiry_date });
     map.set(l.control_assessment_id, list);
   });
   return map;
@@ -95,7 +104,7 @@ export async function fetchFrameworkStats(orgId: string): Promise<FrameworkStat[
       supportLevel: f.support_level === 'core' ? 'core' : 'preview',
       total: mine.length, implemented: count('implemented'), inProgress: count('in_progress'),
       notStarted: count('not_started'), needsReview: count('needs_review'), nonCompliant: count('non_compliant'),
-      applicable: r.applicable, verified: r.verified, needsEvidence: r.needsEvidence, failing: r.failing, notApplicable: r.notApplicable,
+      applicable: r.applicable, verified: r.verified, needsEvidence: r.needsEvidence, awaitingReview: r.awaitingReview, failing: r.failing, notApplicable: r.notApplicable,
       score: r.score, activated: mine.length > 0, lastAssessed: last,
     };
   });
@@ -165,6 +174,8 @@ export interface ControlRow {
   /** 'partial': automated checks support this control but cannot prove it alone (migration 0024). */
   automationCoverage: 'full' | 'partial' | null;
   readiness: Readiness;
+  /** Periodic review (migration 0026). */
+  lastReviewedAt: string | null; nextReviewDue: string | null;
 }
 
 // ============================================================
@@ -202,6 +213,7 @@ export async function fetchControls(orgId: string, frameworkId: string) {
         evidenceGuidance: c.evidence_guidance ?? null, reviewFrequency: c.review_frequency ?? null,
         applicabilityKey: c.applicability_key ?? null, naReason: a?.na_reason ?? null,
         automationCoverage: c.automation_coverage ?? null,
+        lastReviewedAt: a?.last_reviewed_at ?? null, nextReviewDue: a?.next_review_due ?? null,
         readiness: controlReadiness({ status, automatedStatus, automationCoverage: c.automation_coverage ?? null, evidence }),
       };
     });
@@ -485,12 +497,14 @@ export async function uploadEvidence(
   });
   if (upErr) throw upErr;
 
-  const { data, error } = await supabase.from('evidence').insert({
+  const row = {
     organization_id: orgId, title: meta.title, description: meta.description ?? null,
     type: file.name.split('.').pop()?.toLowerCase() ?? null, file_path: path, file_size: file.size ?? null,
     mime_type: file.mimeType ?? null, expiry_date: meta.expiry || null, owner_id: userId,
-    ...(sha256 ? { sha256_hash: sha256 } : {}),
-  }).select().single();
+  };
+  // file_sha256 arrives with migration 0026; older databases get the row without it.
+  let { data, error } = await supabase.from('evidence').insert({ ...row, ...(sha256 ? { file_sha256: sha256 } : {}) }).select().single();
+  if (error && sha256 && isSchemaBehind(error)) ({ data, error } = await supabase.from('evidence').insert(row).select().single());
   if (error) throw error;
 
   if (meta.assessmentId) {
@@ -663,4 +677,82 @@ export async function addFrameworkControls(frameworkId: string, controls: Array<
   const { error } = await supabase.from('framework_controls').insert(rows);
   if (error) throw error;
   return rows.length;
+}
+
+// ============================================================
+// Control workflow (migration 0026): evidence review, periodic reviews, owners
+// ============================================================
+
+function workflowError(error: any): Error {
+  if (isSchemaBehind(error) || error?.code === 'PGRST202') {
+    return new Error('Evidence and control reviews are not set up yet. Run migration 0026_control_workflow.sql in Supabase.');
+  }
+  return new Error(error?.message ?? 'Something went wrong.');
+}
+
+/** Approve or reject uploaded evidence. The database enforces who may review. */
+export async function reviewEvidence(evidenceId: string, decision: 'approved' | 'rejected', note?: string) {
+  const { data, error } = await supabase.rpc('review_evidence', { p_evidence: evidenceId, p_decision: decision, p_note: note?.trim() || null });
+  if (error) throw workflowError(error);
+  return data;
+}
+
+export async function recordControlReview(assessmentId: string, outcome: 'effective' | 'needs_work', note: string) {
+  const { data, error } = await supabase.rpc('record_control_review', { p_assessment: assessmentId, p_outcome: outcome, p_note: note.trim() });
+  if (error) throw workflowError(error);
+  return data;
+}
+
+export interface ControlReview {
+  id: string; reviewed_at: string; outcome: 'effective' | 'needs_work'; note: string; evidence_count: number;
+  next_review_due: string | null; reviewer?: { full_name: string | null } | null;
+}
+
+export async function fetchControlReviews(assessmentId: string): Promise<ControlReview[]> {
+  const { data, error } = await supabase
+    .from('control_reviews')
+    .select('id, reviewed_at, outcome, note, evidence_count, next_review_due, reviewer:profiles!control_reviews_reviewed_by_fkey(full_name)')
+    .eq('assessment_id', assessmentId)
+    .order('reviewed_at', { ascending: false });
+  if (error) {
+    if (isSchemaBehind(error)) return [];
+    throw error;
+  }
+  return (data ?? []) as unknown as ControlReview[];
+}
+
+/** Opens tasks for reviews due within 14 days (also run daily by pg_cron). Never throws. */
+export async function syncReviewTasks(orgId: string): Promise<number> {
+  const { data, error } = await supabase.rpc('sync_review_tasks', { p_org: orgId });
+  return error ? 0 : Number(data ?? 0);
+}
+
+export async function bulkAssignOwner(assessmentIds: string[], ownerId: string | null) {
+  if (!assessmentIds.length) return 0;
+  const { error } = await supabase
+    .from('compliance_assessments')
+    .update({ owner_id: ownerId, updated_at: new Date().toISOString() })
+    .in('id', assessmentIds);
+  if (error) throw error;
+  return assessmentIds.length;
+}
+
+export interface PendingEvidence {
+  id: string; title: string; created_at: string; owner_id: string | null; expiry_date: string | null;
+  uploader?: { full_name: string | null } | null;
+  links?: { control_assessment_id: string }[];
+}
+
+/** Uploaded evidence waiting for a reviewer. */
+export async function fetchPendingEvidence(orgId: string): Promise<PendingEvidence[]> {
+  const { data, error } = await supabase
+    .from('evidence')
+    .select('id, title, created_at, owner_id, expiry_date, uploader:profiles!evidence_owner_id_fkey(full_name), links:evidence_control_links(control_assessment_id)')
+    .eq('organization_id', orgId)
+    .eq('source', 'manual')
+    .eq('status', 'pending')
+    .order('created_at', { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  return (data ?? []) as unknown as PendingEvidence[];
 }
