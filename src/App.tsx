@@ -44,6 +44,8 @@ import { SettingsPage } from '@/pages/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { IncidentsPage } from '@/pages/incidents/IncidentsPage';
 import { MyWorkPage } from '@/pages/MyWorkPage';
+import { PoliciesPage } from '@/pages/policies/PoliciesPage';
+import { PolicyDetailPage } from '@/pages/policies/PolicyDetailPage';
 import { IncidentDetailPage } from '@/pages/incidents/IncidentDetailPage';
 import { PrivacyRequestsPage } from '@/pages/privacy/PrivacyRequestsPage';
 import { PrivacyRequestDetailPage } from '@/pages/privacy/PrivacyRequestDetailPage';
@@ -126,6 +128,8 @@ export default function App() {
             <Route path="/controls" element={<ControlsPage />} />
             <Route path="/frameworks/:frameworkId" element={<ControlsPage />} />
             <Route path="/frameworks/:frameworkId/controls/:controlId" element={<ControlDetailPage />} />
+            <Route path="/policies" element={<PoliciesPage />} />
+            <Route path="/policies/:templateKey" element={<PolicyDetailPage />} />
             <Route path="/incidents" element={<IncidentsPage />} />
             <Route path="/incidents/:incidentId" element={<IncidentDetailPage />} />
             <Route path="/privacy-requests" element={<PrivacyRequestsPage />} />

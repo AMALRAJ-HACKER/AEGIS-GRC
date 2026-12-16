@@ -13,6 +13,7 @@ import { READINESS_LABEL, READINESS_TONE } from '@/lib/readiness';
 import { fmtDate } from '@/lib/format';
 import { reviewDueState } from '@/components/frameworks/ControlReviewCard';
 import { REVIEWER_ROLES } from '@/components/evidence/EvidenceReviewPanel';
+import { fetchPolicies } from '@/services/policies';
 
 type OwnedControl = ControlRow & { frameworkId: string; frameworkName: string };
 type Action = { control: OwnedControl; reason: string; rank: number; tone: 'critical' | 'warning' | 'info' | 'neutral' };
@@ -44,7 +45,9 @@ export function MyWorkPage() {
   });
   const tasks = useQuery({ queryKey: ['tasks', orgId], queryFn: () => fetchTasks(orgId), enabled: !!orgId });
   const pending = useQuery({ queryKey: ['pendingEvidence', orgId], queryFn: () => fetchPendingEvidence(orgId), enabled: !!orgId && isReviewer });
-  const members = useQuery({ queryKey: ['members', orgId], queryFn: () => fetchMembers(orgId), enabled: !!orgId && isReviewer });
+  const isPolicyApprover = ['super_admin', 'org_admin', 'grc_analyst', 'management'].includes(role);
+  const members = useQuery({ queryKey: ['members', orgId], queryFn: () => fetchMembers(orgId), enabled: !!orgId && (isReviewer || isPolicyApprover) });
+  const policies = useQuery({ queryKey: ['policies', orgId], queryFn: () => fetchPolicies(orgId).catch(() => []), enabled: !!orgId && isPolicyApprover });
 
   const allControls: OwnedControl[] = useMemo(() => controlQueries.flatMap((q, i) => {
     const f = activated[i] as any;
@@ -74,6 +77,12 @@ export function MyWorkPage() {
 
   const otherReviewers = ((members.data ?? []) as any[]).filter((m) => m.user_id !== userId && m.status === 'active' && REVIEWER_ROLES.has(m.role)).length;
   const toReview = (pending.data ?? []).filter((e) => e.owner_id !== userId || otherReviewers === 0);
+
+  const otherApprovers = ((members.data ?? []) as any[]).filter((m) => m.user_id !== userId && m.status === 'active' && ['super_admin', 'org_admin', 'grc_analyst', 'management'].includes(m.role)).length;
+  const policiesToApprove = (policies.data ?? []).filter((p) => {
+    const v = p.versions?.[0] as any;
+    return v?.status === 'submitted' && (v.authored_by !== userId || otherApprovers === 0);
+  });
 
   const unownedByFramework = activated.map((f: any, i: number) => ({
     id: f.id, name: f.name,
@@ -177,6 +186,22 @@ export function MyWorkPage() {
                 </ul>
               )}
             </Card>
+
+            {policiesToApprove.length > 0 && (
+              <Card>
+                <CardHeader title="Policies waiting for your approval" action={<FileSearch size={17} className="text-ink-muted" />} />
+                <ul className="divide-y divide-line">
+                  {policiesToApprove.map((p) => (
+                    <li key={p.id}>
+                      <Link to={`/policies/${p.template_key}`} className="flex items-center justify-between px-5 py-2.5 text-sm hover:bg-surface-subtle/40">
+                        <span className="truncate text-navy">{p.title}</span>
+                        <span className="font-mono text-xs text-ink-muted">v{p.versions?.[0]?.version}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
 
             {isAdmin && unownedByFramework.length > 0 && (
               <Card>

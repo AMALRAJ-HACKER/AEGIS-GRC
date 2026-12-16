@@ -163,7 +163,7 @@ export function EvidenceDetailPage() {
         <div className="mb-2 flex flex-wrap items-center gap-2">
           {isAutomated ? (
             <>
-              <Badge label="Automated" tone="info" />
+              <Badge label={item.source === 'policy' ? 'Approved policy' : 'Automated'} tone={item.source === 'policy' ? 'success' : 'info'} />
               {hasFetchError(item.raw_payload) && <Badge label="FETCH FAILED" tone="critical" />}
             </>
           ) : (
@@ -199,7 +199,19 @@ export function EvidenceDetailPage() {
 
       {!isAutomated && <EvidenceReviewPanel item={item} />}
 
-      {isAutomated ? (
+      {item.source === 'policy' ? (
+        <Card>
+          <CardBody className="space-y-2 text-sm">
+            <p className="text-ink-secondary">
+              Version {item.raw_payload?.version} of an approved policy, published from the policy library
+              {item.reviewed_at ? ` on ${fmtDate(item.reviewed_at)}` : ''}{item.self_reviewed ? ' (self-approved)' : ''}. It is append-only: a
+              new approved version replaces it as evidence.
+            </p>
+            <p className="font-mono text-[11px] text-ink-muted">SHA-256 of the approved text: {item.sha256_hash}</p>
+            <Link to={`/policies/${item.raw_payload?.template_key ?? ''}`} className="text-xs font-semibold text-accent hover:underline">Open the policy →</Link>
+          </CardBody>
+        </Card>
+      ) : isAutomated ? (
         <AutomatedEvidence key={item.id} item={item} orgId={orgId} />
       ) : (
         <>

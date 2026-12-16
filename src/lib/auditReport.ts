@@ -203,9 +203,9 @@ export function buildAuditReport(input: AuditReportInput): AuditReport {
           title: clean(e.title) || 'Untitled', status: e.status ?? 'pending', current,
           addedAt: e.captured_at ?? e.created_at, expiry: e.expiry_date,
           expiringSoon: !!(current && end && end <= soon),
-          source: e.source === 'manual' || !e.source ? 'Uploaded' : 'Automated',
+          source: e.source === 'policy' ? 'Approved policy' : e.source === 'manual' || !e.source ? 'Uploaded' : 'Automated',
           sha256: e.sha256_hash ?? e.file_sha256 ?? null,
-          reviewedBy: e.source === 'manual' || !e.source ? (e.reviewer_name ? clean(e.reviewer_name) : null) : 'Automated capture',
+          reviewedBy: e.source === 'manual' || e.source === 'policy' || !e.source ? (e.reviewer_name ? clean(e.reviewer_name) : null) : 'Automated capture',
           reviewedAt: e.reviewed_at ?? null,
           selfReviewed: !!e.self_reviewed,
         };
