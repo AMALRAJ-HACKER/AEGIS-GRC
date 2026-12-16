@@ -65,7 +65,7 @@ jobs:
       # 4. Setup Android SDK Tools
       # -------------------------------------------------------------
       - name: 4. Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       # -------------------------------------------------------------
       # 5. Build Android Application (Debug APK)
