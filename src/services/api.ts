@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { severityFromScore, notify } from '@/lib/format';
 import { validateEvidenceFile } from '@/lib/fileValidation';
+import { controlReadiness, isEvidenceCurrent, summarizeReadiness, type EvidenceLite, type Readiness } from '@/lib/readiness';
 import { AI_UNAVAILABLE, cleanTaskText, groupOverdue, requireAIAnswer } from '@/lib/taskMessages';
 
 // ============================================================
@@ -9,48 +10,118 @@ import { AI_UNAVAILABLE, cleanTaskText, groupOverdue, requireAIAnswer } from '@/
 
 export interface FrameworkStat {
   id: string; name: string; slug: string; version: string; description: string; category: string;
+  supportLevel: 'core' | 'preview';
   total: number; implemented: number; inProgress: number; notStarted: number; needsReview: number; nonCompliant: number;
+  /** Readiness (see lib/readiness): applicable = total minus not applicable. */
+  applicable: number; verified: number; needsEvidence: number; failing: number; notApplicable: number;
+  /** verified / applicable, 0-100. Only evidence-backed controls count. */
   score: number; activated: boolean; lastAssessed: string | null;
 }
 
-export async function fetchFrameworkCatalog() {
-  const { data, error } = await supabase.from('frameworks').select('*, framework_controls(id)').order('category');
+/** Evidence linked to the org's control assessments, keyed by assessment id. */
+async function fetchEvidenceByAssessment(orgId: string): Promise<Map<string, EvidenceLite[]>> {
+  const { data, error } = await supabase
+    .from('evidence_control_links')
+    .select('control_assessment_id, evidence:evidence!inner(id, status, expiry_date, organization_id)')
+    .eq('evidence.organization_id', orgId);
   if (error) throw error;
-  return (data ?? []).map((f: any) => ({ ...f, controlCount: f.framework_controls?.length ?? 0, framework_controls: undefined }));
+  const map = new Map<string, EvidenceLite[]>();
+  (data ?? []).forEach((l: any) => {
+    if (!l.control_assessment_id || !l.evidence) return;
+    const list = map.get(l.control_assessment_id) ?? [];
+    list.push({ status: l.evidence.status, expiry_date: l.evidence.expiry_date });
+    map.set(l.control_assessment_id, list);
+  });
+  return map;
 }
 
-/** Activated frameworks for the org with real compliance stats from compliance_assessments. */
+export async function fetchFrameworkCatalog() {
+  const { data, error } = await supabase.from('frameworks').select('*, framework_controls(id, retired_at)').order('category');
+  if (error) throw error;
+  return (data ?? []).map((f: any) => ({
+    ...f,
+    supportLevel: f.support_level === 'core' ? 'core' : 'preview',
+    controlCount: (f.framework_controls ?? []).filter((c: any) => !c.retired_at).length,
+    framework_controls: undefined,
+  }));
+}
+
+/** Every framework with the org's readiness stats (activated = has assessments). */
 export async function fetchFrameworkStats(orgId: string): Promise<FrameworkStat[]> {
-  const [{ data: frameworks, error: fErr }, { data: assessments, error: aErr }] = await Promise.all([
+  const [{ data: frameworks, error: fErr }, { data: assessments, error: aErr }, evidenceByAssessment] = await Promise.all([
     supabase.from('frameworks').select('*').order('category'),
-    supabase.from('compliance_assessments').select('id, status, control_id, updated_at, framework_controls!inner(framework_id)').eq('organization_id', orgId),
+    supabase
+      .from('compliance_assessments')
+      .select('id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at)')
+      .eq('organization_id', orgId),
+    fetchEvidenceByAssessment(orgId),
   ]);
   if (fErr) throw fErr;
   if (aErr) throw aErr;
 
   return (frameworks ?? []).map((f: any) => {
-    const mine = (assessments ?? []).filter((a: any) => a.framework_controls?.framework_id === f.id);
+    const mine = (assessments ?? []).filter(
+      (a: any) => a.framework_controls?.framework_id === f.id && !a.framework_controls?.retired_at,
+    );
     const count = (s: string) => mine.filter((a: any) => a.status === s).length;
-    const score = mine.length ? Math.round((count('implemented') / mine.length) * 100) : 0;
+    const r = summarizeReadiness(
+      mine.map((a: any) => ({ status: a.status, automatedStatus: a.automated_status, evidence: evidenceByAssessment.get(a.id) ?? [] })),
+    );
     const last = mine.map((a: any) => a.updated_at).filter(Boolean).sort().pop() ?? null;
     return {
       id: f.id, name: f.name, slug: f.slug, version: f.version, description: f.description, category: f.category,
+      supportLevel: f.support_level === 'core' ? 'core' : 'preview',
       total: mine.length, implemented: count('implemented'), inProgress: count('in_progress'),
       notStarted: count('not_started'), needsReview: count('needs_review'), nonCompliant: count('non_compliant'),
-      score, activated: mine.length > 0, lastAssessed: last,
+      applicable: r.applicable, verified: r.verified, needsEvidence: r.needsEvidence, failing: r.failing, notApplicable: r.notApplicable,
+      score: r.score, activated: mine.length > 0, lastAssessed: last,
     };
   });
 }
 
-/** Activate a framework for the org: seed a not_started assessment per control. */
+/**
+ * Activate a framework for the org: seed a not_started assessment per live
+ * control, then re-apply any scope the org saved before.
+ */
 export async function activateFramework(orgId: string, frameworkId: string) {
-  const { data: controls, error } = await supabase.from('framework_controls').select('id').eq('framework_id', frameworkId);
+  const { data: controls, error } = await supabase.from('framework_controls').select('id, retired_at').eq('framework_id', frameworkId);
   if (error) throw error;
-  if (!controls?.length) return 0;
-  const rows = controls.map((c) => ({ organization_id: orgId, control_id: c.id, status: 'not_started' }));
+  const live = (controls ?? []).filter((c: any) => !c.retired_at);
+  if (!live.length) return 0;
+  const rows = live.map((c) => ({ organization_id: orgId, control_id: c.id, status: 'not_started' }));
   const { error: insErr } = await supabase.from('compliance_assessments').upsert(rows, { onConflict: 'organization_id,control_id', ignoreDuplicates: true });
   if (insErr) throw insErr;
-  return controls.length;
+  const { data: scope } = await supabase
+    .from('framework_scopes').select('answers').eq('organization_id', orgId).eq('framework_id', frameworkId).maybeSingle();
+  if (scope?.answers && Object.keys(scope.answers).length) await saveFrameworkScope(orgId, frameworkId, scope.answers);
+  return live.length;
+}
+
+// ============================================================
+// Framework scope (which optional parts of a framework apply)
+// ============================================================
+
+export interface ScopeQuestion { key: string; question: string; help: string | null; sort: number }
+
+export async function fetchFrameworkScope(orgId: string, frameworkId: string) {
+  const [{ data: questions, error: qErr }, { data: scope, error: sErr }] = await Promise.all([
+    supabase.from('framework_scope_questions').select('key, question, help, sort').eq('framework_id', frameworkId).order('sort'),
+    supabase.from('framework_scopes').select('answers, updated_at').eq('organization_id', orgId).eq('framework_id', frameworkId).maybeSingle(),
+  ]);
+  if (qErr) throw qErr;
+  if (sErr) throw sErr;
+  return {
+    questions: (questions ?? []) as ScopeQuestion[],
+    answers: ((scope?.answers ?? {}) as Record<string, boolean>),
+    answeredAt: (scope?.updated_at as string | undefined) ?? null,
+  };
+}
+
+/** Saves the answers and marks out-of-scope controls Not applicable (server-side, atomic). */
+export async function saveFrameworkScope(orgId: string, frameworkId: string, answers: Record<string, boolean>) {
+  const { data, error } = await supabase.rpc('apply_framework_scope', { p_org: orgId, p_framework: frameworkId, p_answers: answers });
+  if (error) throw error;
+  return data as { marked_not_applicable: number; restored: number };
 }
 
 // ============================================================
@@ -61,8 +132,14 @@ export interface ControlRow {
   assessmentId: string | null; controlId: string; controlCode: string; title: string; description: string;
   category: string; guidance: string; status: string; notes: string | null; updatedAt: string | null;
   ownerId: string | null; ownerName: string | null; evidenceCount: number;
+  /** Linked evidence that is not rejected or expired. */
+  currentEvidenceCount: number;
   /** From automated checks (migration 0021): passing | failing | partial. */
-  automatedStatus: 'passing' | 'failing' | 'partial' | null; statusSetBy: 'manual' | 'automation';
+  automatedStatus: 'passing' | 'failing' | 'partial' | null; statusSetBy: 'manual' | 'automation' | 'scope';
+  /** What an auditor expects to see (migration 0023). */
+  evidenceGuidance: string | null; reviewFrequency: string | null;
+  applicabilityKey: string | null; naReason: string | null;
+  readiness: Readiness;
 }
 
 // ============================================================
@@ -70,33 +147,38 @@ export interface ControlRow {
 // ============================================================
 
 export async function fetchControls(orgId: string, frameworkId: string) {
-  const [{ data: fw, error: fwErr }, { data: controls, error: cErr }, { data: assessments, error: aErr }, { data: links }] = await Promise.all([
+  const [{ data: fw, error: fwErr }, { data: controls, error: cErr }, { data: assessments, error: aErr }, evidenceByAssessment] = await Promise.all([
     supabase.from('frameworks').select('*').eq('id', frameworkId).single(),
     supabase.from('framework_controls').select('*').eq('framework_id', frameworkId).order('control_id'),
     supabase
       .from('compliance_assessments')
       .select('*, owner:profiles!compliance_assessments_owner_id_fkey(full_name)')
       .eq('organization_id', orgId),
-    supabase.from('evidence_control_links').select('control_assessment_id'),
+    fetchEvidenceByAssessment(orgId),
   ]);
   if (fwErr) throw fwErr; if (cErr) throw cErr; if (aErr) throw aErr;
   const byControl = new Map((assessments ?? []).map((a: any) => [a.control_id, a]));
-  const evidenceCounts = new Map<string, number>();
-  (links ?? []).forEach((l: any) => {
-    if (!l.control_assessment_id) return;
-    evidenceCounts.set(l.control_assessment_id, (evidenceCounts.get(l.control_assessment_id) ?? 0) + 1);
-  });
-  const rows: ControlRow[] = (controls ?? []).map((c: any) => {
-    const a = byControl.get(c.id) as any;
-    return {
-      assessmentId: a?.id ?? null, controlId: c.id, controlCode: c.control_id, title: c.title,
-      description: c.description ?? '', category: c.category ?? 'General', guidance: c.implementation_guidance ?? '',
-      status: a?.status ?? 'not_started', notes: a?.implementation_notes ?? null, updatedAt: a?.updated_at ?? null,
-      ownerId: a?.owner_id ?? null, ownerName: a?.owner?.full_name ?? null,
-      evidenceCount: a?.id ? (evidenceCounts.get(a.id) ?? 0) : 0,
-      automatedStatus: a?.automated_status ?? null, statusSetBy: a?.status_set_by === 'automation' ? 'automation' : 'manual',
-    };
-  });
+  const rows: ControlRow[] = (controls ?? [])
+    .filter((c: any) => !c.retired_at)
+    .map((c: any) => {
+      const a = byControl.get(c.id) as any;
+      const evidence = a?.id ? (evidenceByAssessment.get(a.id) ?? []) : [];
+      const status = a?.status ?? 'not_started';
+      const automatedStatus = a?.automated_status ?? null;
+      return {
+        assessmentId: a?.id ?? null, controlId: c.id, controlCode: c.control_id, title: c.title,
+        description: c.description ?? '', category: c.category ?? 'General', guidance: c.implementation_guidance ?? '',
+        status, notes: a?.implementation_notes ?? null, updatedAt: a?.updated_at ?? null,
+        ownerId: a?.owner_id ?? null, ownerName: a?.owner?.full_name ?? null,
+        evidenceCount: evidence.length,
+        currentEvidenceCount: evidence.filter((e) => isEvidenceCurrent(e)).length,
+        automatedStatus,
+        statusSetBy: a?.status_set_by === 'automation' ? 'automation' : a?.status_set_by === 'scope' ? 'scope' : 'manual',
+        evidenceGuidance: c.evidence_guidance ?? null, reviewFrequency: c.review_frequency ?? null,
+        applicabilityKey: c.applicability_key ?? null, naReason: a?.na_reason ?? null,
+        readiness: controlReadiness({ status, automatedStatus, evidence }),
+      };
+    });
   return { framework: fw, controls: rows };
 }
 
@@ -115,9 +197,19 @@ export async function fetchControlActivity(assessmentId: string) {
 // Assessment management
 // ============================================================
 
-export async function setAssessmentStatus(assessmentId: string, status: string, notes?: string | null) {
+export async function setAssessmentStatus(assessmentId: string, status: string, notes?: string | null, naReason?: string | null) {
+  if (status === 'not_applicable' && !naReason?.trim()) {
+    throw new Error('Give a reason before marking a control Not applicable — auditors ask for it.');
+  }
   const { error } = await supabase.from('compliance_assessments')
-    .update({ status, ...(notes !== undefined ? { implementation_notes: notes } : {}), last_assessed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .update({
+      status,
+      ...(notes !== undefined ? { implementation_notes: notes } : {}),
+      na_reason: status === 'not_applicable' ? naReason!.trim() : null,
+      scope_prior_status: null,
+      last_assessed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', assessmentId);
   if (error) throw error;
 }

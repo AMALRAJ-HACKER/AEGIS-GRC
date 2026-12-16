@@ -27,9 +27,9 @@ export function TaskFormPage() {
       const { supabase } = await import('@/lib/supabase');
       const { data } = await supabase
         .from('compliance_assessments')
-        .select('id, status, framework_controls(control_id, title, framework_id, frameworks(name))')
+        .select('id, status, framework_controls(control_id, title, framework_id, retired_at, frameworks(name))')
         .eq('organization_id', orgId);
-      return data ?? [];
+      return (data ?? []).filter((a: any) => !a.framework_controls?.retired_at);
     },
     enabled: !!orgId,
   });

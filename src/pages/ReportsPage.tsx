@@ -106,6 +106,10 @@ export function ReportsPage() {
           framework: f.name,
           version: f.version,
           total: f.total,
+          applicable: f.applicable,
+          verified: f.verified,
+          needsEvidence: f.needsEvidence,
+          notApplicable: f.notApplicable,
           implemented: f.implemented,
           inProgress: f.inProgress,
           needsReview: f.needsReview,
@@ -156,7 +160,9 @@ export function ReportsPage() {
           activated: f.activated,
           score: f.score,
           total: f.total,
-          implemented: f.implemented,
+          applicable: f.applicable,
+          verified: f.verified,
+          needsEvidence: f.needsEvidence,
         })),
       );
     }
@@ -251,7 +257,7 @@ export function ReportsPage() {
                 <div>
                   <div className="text-sm font-semibold text-navy">{f.name}</div>
                   <div className="font-mono text-xs text-ink-muted tabular-nums">
-                    {f.implemented}/{f.total} implemented · {f.score}%
+                    {f.verified}/{f.applicable} verified · {f.score}%
                   </div>
                 </div>
                 <ComplianceRing score={f.score} size={42} />

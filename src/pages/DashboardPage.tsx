@@ -66,8 +66,8 @@ export function DashboardPage() {
     const avgScore = scored.length
       ? Math.round(scored.reduce((sum, f) => sum + (f.score ?? 0), 0) / scored.length)
       : 0;
-    const totalControls = activated.reduce((sum, f) => sum + (f.total ?? 0), 0);
-    const totalImplemented = activated.reduce((sum, f) => sum + (f.implemented ?? 0), 0);
+    const totalControls = activated.reduce((sum, f) => sum + (f.applicable ?? 0), 0);
+    const totalImplemented = activated.reduce((sum, f) => sum + (f.verified ?? 0), 0);
 
     const allRisks = (risks.data ?? []) as any[];
     const openRisks = allRisks.filter((r) => r.status !== 'closed');
@@ -130,9 +130,9 @@ export function DashboardPage() {
 
   const heroScore = activeFrameworkFocus ? activeFrameworkFocus.score ?? 0 : data.avgScore;
   const heroSupporting = activeFrameworkFocus
-    ? `${activeFrameworkFocus.name}: ${activeFrameworkFocus.implemented} of ${activeFrameworkFocus.total} controls implemented`
+    ? `${activeFrameworkFocus.name}: ${activeFrameworkFocus.verified} of ${activeFrameworkFocus.applicable} applicable controls verified`
     : data.activated.length > 0
-      ? `Across ${data.activated.length} active ${data.activated.length === 1 ? 'framework' : 'frameworks'}, ${data.totalImplemented} of ${data.totalControls} controls implemented`
+      ? `Across ${data.activated.length} active ${data.activated.length === 1 ? 'framework' : 'frameworks'}, ${data.totalImplemented} of ${data.totalControls} applicable controls verified with evidence`
       : 'No frameworks activated yet. Activate a framework to begin measuring readiness.';
 
   const recentActivity = (activity.data ?? []).slice(0, 6) as any[];
@@ -232,7 +232,7 @@ export function DashboardPage() {
                         onMouseEnter={() => setHoveredFrameworkId(f.id)}
                         onFocus={() => setHoveredFrameworkId(f.id)}
                         onBlur={() => setHoveredFrameworkId(null)}
-                        aria-label={`${f.name}: ${f.score ?? 0}% (${f.implemented}/${f.total} controls)`}
+                        aria-label={`${f.name}: ${f.score ?? 0}% (${f.verified}/${f.applicable} controls verified)`}
                         className="group flex flex-col items-center gap-1.5 focus-ring"
                       >
                         <span className="font-mono text-[11px] font-medium text-ink-muted tabular-nums group-hover:text-navy">
@@ -363,7 +363,7 @@ export function DashboardPage() {
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold text-navy">{f.name}</p>
                         <p className="text-xs text-ink-muted tabular-nums">
-                          {f.implemented} of {f.total} controls implemented
+                          {f.verified} of {f.applicable} controls verified{f.needsEvidence ? ` · ${f.needsEvidence} need evidence` : ''}
                         </p>
                       </div>
                       <div className="flex items-center gap-3">

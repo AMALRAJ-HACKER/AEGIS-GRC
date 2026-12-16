@@ -14,27 +14,24 @@ import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { fetchControls, fetchFrameworkStats } from '@/services/api';
 import { exportFrameworkEvidencePack } from '@/services/evidencePackExport';
-import { controlLabel, controlTone } from '@/lib/format';
+import { READINESS_LABEL, READINESS_TONE, type Readiness } from '@/lib/readiness';
+import { isAnalyst } from '@/lib/permissions';
+import { ScopeModal } from '@/components/frameworks/ScopeModal';
 
-type Filter =
-  | 'all'
-  | 'implemented'
-  | 'in_progress'
-  | 'not_started'
-  | 'needs_review'
-  | 'non_compliant'
-  | 'not_applicable';
+type Filter = 'all' | Readiness;
 
 type SortBy = 'code' | 'status';
 
-const STATUS_RANK: Record<string, number> = {
-  non_compliant: 0,
-  needs_review: 1,
+const READINESS_RANK: Record<Readiness, number> = {
+  failing: 0,
+  needs_evidence: 1,
   in_progress: 2,
   not_started: 3,
-  implemented: 4,
+  verified: 4,
   not_applicable: 5,
 };
+
+const byCode = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
 export function ControlsPage() {
   const { frameworkId } = useParams();
@@ -47,6 +44,8 @@ export function ControlsPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [sortBy, setSortBy] = useState<SortBy>('code');
   const [packBusy, setPackBusy] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const role = orgCtx?.role ?? 'staff';
 
   const stats = useQuery({
     queryKey: ['frameworkStats', orgId],
@@ -64,24 +63,19 @@ export function ControlsPage() {
   const framework = controlsQuery.data?.framework as any;
 
   const counts = useMemo(() => {
-    const base: Record<string, number> = {
-      all: controls.length,
-      implemented: 0,
-      in_progress: 0,
-      not_started: 0,
-      needs_review: 0,
-      non_compliant: 0,
-      not_applicable: 0,
+    const base: Record<Filter, number> = {
+      all: controls.length, verified: 0, needs_evidence: 0, failing: 0, in_progress: 0, not_started: 0, not_applicable: 0,
     };
-    controls.forEach((c) => {
-      base[c.status] = (base[c.status] ?? 0) + 1;
-    });
+    controls.forEach((c) => { base[c.readiness as Readiness] += 1; });
     return base;
   }, [controls]);
+  // Same rule as lib/readiness summarizeReadiness: verified / applicable.
+  const summary = { applicable: controls.length - counts.not_applicable };
+  const score = summary.applicable ? Math.round((counts.verified / summary.applicable) * 100) : 0;
 
   const visible = useMemo(() => {
     let list = controls;
-    if (filter !== 'all') list = list.filter((c) => c.status === filter);
+    if (filter !== 'all') list = list.filter((c) => c.readiness === filter);
     if (q.trim()) {
       const needle = q.trim().toLowerCase();
       list = list.filter((c) =>
@@ -89,9 +83,11 @@ export function ControlsPage() {
       );
     }
     if (sortBy === 'status') {
-      return [...list].sort((a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9));
+      return [...list].sort(
+        (a, b) => (READINESS_RANK[a.readiness as Readiness] ?? 9) - (READINESS_RANK[b.readiness as Readiness] ?? 9) || byCode(a.controlCode, b.controlCode),
+      );
     }
-    return [...list].sort((a, b) => String(a.controlCode).localeCompare(String(b.controlCode)));
+    return [...list].sort((a, b) => byCode(String(a.controlCode), String(b.controlCode)));
   }, [controls, filter, q, sortBy]);
 
   if (!frameworkId) {
@@ -142,7 +138,7 @@ export function ControlsPage() {
                 <div className="min-w-0 flex-1">
                   <h3 className="truncate text-sm font-semibold text-navy">{f.name}</h3>
                   <p className="font-mono text-[11px] text-ink-muted tabular-nums">
-                    {f.implemented}/{f.total} implemented
+                    {f.verified}/{f.applicable} verified{f.needsEvidence ? ` · ${f.needsEvidence} need evidence` : ''}
                   </p>
                   <p className="mt-1 text-[11px] text-ink-secondary">{f.category}</p>
                 </div>
@@ -205,10 +201,16 @@ export function ControlsPage() {
             {framework?.name ?? 'Controls'}
           </h1>
           <p className="mt-1 font-mono text-xs text-ink-muted tabular-nums">
-            <AnimatedNumber value={counts.implemented} /> of {controls.length} controls implemented
+            <AnimatedNumber value={counts.verified} /> of {summary.applicable} applicable controls verified
+            {counts.not_applicable > 0 && ` · ${counts.not_applicable} not applicable`}
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {framework?.support_level === 'core' && (
+            <Button size="sm" variant="secondary" onClick={() => setScopeOpen(true)} title="Choose which optional parts of this framework apply">
+              Scope
+            </Button>
+          )}
           <ExpandingActionButton
             icon={<Download size={15} stroke="currentColor" />}
             label="Evidence Pack"
@@ -217,7 +219,7 @@ export function ControlsPage() {
             onClick={exportPack}
           />
           <ComplianceRing
-            score={controls.length ? Math.round((counts.implemented / controls.length) * 100) : 0}
+            score={score}
             size={56}
             label="score"
           />
@@ -227,11 +229,11 @@ export function ControlsPage() {
       <TabIndicator<Filter>
         tabs={[
           { id: 'all', label: 'All', badge: counts.all },
-          { id: 'implemented', label: 'Implemented', badge: counts.implemented },
+          { id: 'verified', label: 'Verified', badge: counts.verified },
+          { id: 'needs_evidence', label: 'Needs evidence', badge: counts.needs_evidence },
+          { id: 'failing', label: 'Failing', badge: counts.failing },
           { id: 'in_progress', label: 'In progress', badge: counts.in_progress },
           { id: 'not_started', label: 'Not started', badge: counts.not_started },
-          { id: 'needs_review', label: 'Review', badge: counts.needs_review },
-          { id: 'non_compliant', label: 'Non-compliant', badge: counts.non_compliant },
           { id: 'not_applicable', label: 'N/A', badge: counts.not_applicable },
         ]}
         active={filter}
@@ -254,7 +256,7 @@ export function ControlsPage() {
           <TabIndicator<SortBy>
             tabs={[
               { id: 'code', label: 'Control ID' },
-              { id: 'status', label: 'Status' },
+              { id: 'status', label: 'Readiness' },
             ]}
             active={sortBy}
             onChange={setSortBy}
@@ -277,7 +279,7 @@ export function ControlsPage() {
             <span>Title</span>
             <span>Category</span>
             <span>Owner</span>
-            <span>Status</span>
+            <span>Readiness</span>
             <span />
           </div>
           <SortableList
@@ -297,7 +299,12 @@ export function ControlsPage() {
                 <span className="hidden truncate text-xs text-ink-secondary md:block">{c.category}</span>
                 <span className="hidden truncate text-xs text-ink-muted md:block">{c.ownerName ?? 'Unassigned'}</span>
                 <span>
-                  <Badge label={controlLabel(c.status)} tone={controlTone(c.status)} />
+                  <Badge label={READINESS_LABEL[c.readiness as Readiness]} tone={READINESS_TONE[c.readiness as Readiness]} />
+                  {c.readiness !== 'not_applicable' && (
+                    <span className="ml-1.5 font-mono text-[10px] text-ink-muted tabular-nums" title="Current evidence linked">
+                      {c.currentEvidenceCount} ev
+                    </span>
+                  )}
                   {c.automatedStatus && (
                     <span
                       title={c.automatedStatus === 'passing' ? 'Automated checks passing' : c.automatedStatus === 'failing' ? 'An automated check is failing' : 'Some automated checks could not be evaluated'}
@@ -312,6 +319,16 @@ export function ControlsPage() {
             )}
           />
         </Card>
+      )}
+      {framework && (
+        <ScopeModal
+          open={scopeOpen}
+          onClose={() => setScopeOpen(false)}
+          orgId={orgId}
+          frameworkId={framework.id}
+          frameworkName={framework.name}
+          canEdit={isAnalyst(role)}
+        />
       )}
     </div>
   );

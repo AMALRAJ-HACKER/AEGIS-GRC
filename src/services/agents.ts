@@ -278,10 +278,11 @@ export async function rejectAgentAction(actionId: string, reason?: string) {
 async function loadAssessments(orgId: string) {
   const { data, error } = await supabase
     .from('compliance_assessments')
-    .select('id,status,owner_id,framework_controls(control_id,title,description,implementation_guidance,framework_id,frameworks(name))')
+    .select('id,status,owner_id,framework_controls(control_id,title,description,implementation_guidance,framework_id,retired_at,frameworks(name))')
     .eq('organization_id', orgId);
   if (error) throw error;
-  return (data ?? []) as AssessmentRow[];
+  // Retired controls were superseded (migration 0023); their work moved to the replacement.
+  return ((data ?? []) as AssessmentRow[]).filter((a: any) => !a.framework_controls?.retired_at);
 }
 
 async function runEvidenceScanLocal(orgId: string, userId: string, input: any): Promise<AgentRunResult> {

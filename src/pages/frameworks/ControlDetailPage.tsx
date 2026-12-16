@@ -58,6 +58,7 @@ import { Textarea } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { Skeleton, EmptyState } from '@/components/ui/States';
 import { Tabs } from '@/components/ui/Tabs';
+import { READINESS_LABEL, READINESS_TONE, REVIEW_FREQUENCY_LABEL } from '@/lib/readiness';
 
 const STATUSES = [
   'not_started',
@@ -80,6 +81,8 @@ export function ControlDetailPage() {
   const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
   const [rawEvidenceModal, setRawEvidenceModal] = useState<StoredCheckResult | null>(null);
+  const [naModalOpen, setNaModalOpen] = useState(false);
+  const [naReason, setNaReason] = useState('');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -137,16 +140,19 @@ export function ControlDetailPage() {
   });
 
   const statusMut = useMutation({
-    mutationFn: async (status: string) => {
+    mutationFn: async ({ status, reason }: { status: string; reason?: string }) => {
       if (!assessmentId) throw new Error('This framework is not activated yet.');
-      await setAssessmentStatus(assessmentId, status);
+      await setAssessmentStatus(assessmentId, status, undefined, reason ?? null);
       await logActivity(orgId, 'status_changed', 'control', assessmentId, {
         from: control?.status,
         to: status,
         control: control?.controlCode,
+        ...(reason ? { na_reason: reason } : {}),
       });
     },
     onSuccess: () => {
+      setNaModalOpen(false);
+      setNaReason('');
       queryClient.invalidateQueries({ queryKey: ['controls', orgId, frameworkId] });
       queryClient.invalidateQueries({ queryKey: ['frameworkStats', orgId] });
       queryClient.invalidateQueries({ queryKey: ['controlHistory', assessmentId] });
@@ -301,7 +307,11 @@ export function ControlDetailPage() {
               <button
                 key={s}
                 type="button"
-                onClick={() => statusMut.mutate(s)}
+                onClick={() => {
+                  if (s === control.status) return;
+                  if (s === 'not_applicable') { setNaReason(''); setNaModalOpen(true); return; }
+                  statusMut.mutate({ status: s });
+                }}
                 disabled={statusMut.isPending || !assessmentId}
                 title={assessmentId ? undefined : 'Activate the framework first'}
                 className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-ring disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -314,10 +324,28 @@ export function ControlDetailPage() {
               </button>
             ))}
           </div>
-          {control.updatedAt && (
-            <p className="mt-2 font-mono text-[11px] text-ink-muted tabular-nums">
-              Last assessed {fmtDate(control.updatedAt)}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Badge label={READINESS_LABEL[control.readiness]} tone={READINESS_TONE[control.readiness]} />
+            <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+              {control.currentEvidenceCount} current evidence
+              {control.updatedAt ? ` · last assessed ${fmtDate(control.updatedAt)}` : ''}
+            </span>
+          </div>
+          {control.readiness === 'needs_evidence' && (
+            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              Marked implemented, but nothing proves it yet. It counts towards your score once current evidence is
+              linked or its automated checks pass.
             </p>
+          )}
+          {control.status === 'not_applicable' && (
+            <p className="mt-2 rounded-lg border border-line bg-canvas px-3 py-2 text-xs text-ink-secondary">
+              <span className="font-semibold text-navy">Why not applicable: </span>
+              {control.naReason || 'No reason recorded — set the status again to add one.'}
+              {control.statusSetBy === 'scope' && ' (from framework scope)'}
+            </p>
+          )}
+          {statusMut.isError && (
+            <p className="mt-2 text-xs text-crimson">{(statusMut.error as Error)?.message ?? 'Could not update the status.'}</p>
           )}
         </Card>
 
@@ -345,6 +373,27 @@ export function ControlDetailPage() {
           )}
         </Card>
       </div>
+
+      {control.evidenceGuidance && (
+        <Card className="p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-navy">What an auditor expects to see</span>
+                {control.reviewFrequency && (
+                  <Badge label={REVIEW_FREQUENCY_LABEL[control.reviewFrequency] ?? control.reviewFrequency} tone="info" />
+                )}
+              </div>
+              <p className="text-sm leading-relaxed text-ink-secondary">{control.evidenceGuidance}</p>
+            </div>
+            {assessmentId && control.status !== 'not_applicable' && (
+              <Button size="sm" variant="secondary" onClick={() => navigate(`/evidence/upload?assessmentId=${assessmentId}`)}>
+                <Upload size={14} stroke="currentColor" /> Add evidence
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
 
       {/* Automated Checks */}
       {(registeredChecks.length > 0 || scanHistory.length > 0) && (
@@ -766,6 +815,33 @@ export function ControlDetailPage() {
             </pre>
           </div>
         )}
+      </Modal>
+      <Modal open={naModalOpen} onClose={() => setNaModalOpen(false)} title={`Mark ${control.controlCode} not applicable`}>
+        <div className="space-y-3">
+          <p className="text-xs text-ink-secondary">
+            Auditors ask why a control was excluded. Explain why it doesn’t apply to your organisation — for example
+            “We do not process data of children; age gate blocks under-18 sign-ups.”
+          </p>
+          <Textarea
+            label="Reason"
+            value={naReason}
+            onChange={(e) => setNaReason(e.target.value)}
+            rows={3}
+            autoFocus
+          />
+          {statusMut.isError && <p className="text-xs text-crimson">{(statusMut.error as Error)?.message}</p>}
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setNaModalOpen(false)}>Cancel</Button>
+            <Button
+              size="sm"
+              disabled={naReason.trim().length < 10}
+              loading={statusMut.isPending}
+              onClick={() => statusMut.mutate({ status: 'not_applicable', reason: naReason.trim() })}
+            >
+              Mark not applicable
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );
