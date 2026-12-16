@@ -351,10 +351,10 @@ export function ControlDetailPage() {
         <Card>
           <CardHeader
             title={`Automated Checks (${registeredChecks.length})`}
-            subtitle="Deterministic pass/fail/unknown checks never overwrite human compliance status. Unknown is never treated as pass."
+            subtitle="All recent checks passing moves this control to Implemented; any failure moves it to Needs review and opens a task. Statuses set by a person to Needs review, Non-compliant or Not applicable are never overridden."
             action={
               <Link
-                to="/settings"
+                to="/checks"
                 className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
               >
                 <Cpu size={13} /> Run scan <ChevronRight size={13} />
@@ -362,6 +362,14 @@ export function ControlDetailPage() {
             }
           />
           <CardBody className="space-y-3">
+            {control?.automatedStatus && (
+              <div className={`flex flex-wrap items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${control.automatedStatus === 'failing' ? 'border-red-200 bg-red-50 text-crimson' : control.automatedStatus === 'passing' ? 'border-emerald-200 bg-emerald-50 text-emerald' : 'border-line bg-canvas text-ink-secondary'}`}>
+                <span className="font-semibold">
+                  Automated status: {control.automatedStatus === 'passing' ? 'all checks passing' : control.automatedStatus === 'failing' ? 'a check is failing' : 'some checks could not be evaluated'}
+                </span>
+                {control.statusSetBy === 'automation' && <span>· Current status was set automatically</span>}
+              </div>
+            )}
             {registeredChecks.map((chk) => {
               const latest = latestByCheck.get(chk.id);
               const summary =
@@ -382,7 +390,7 @@ export function ControlDetailPage() {
                     />
                   </div>
                   <p className="text-xs text-ink-secondary">
-                    {summary?.reason ?? 'Run a scan in Settings → Integrations to evaluate this control.'}
+                    {summary?.reason ?? 'Run a scan in Automated Checks to evaluate this control.'}
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-ink-muted">
                     <span>{summary?.metadata ?? checkMetadata(chk.source)}</span>

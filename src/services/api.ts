@@ -61,6 +61,8 @@ export interface ControlRow {
   assessmentId: string | null; controlId: string; controlCode: string; title: string; description: string;
   category: string; guidance: string; status: string; notes: string | null; updatedAt: string | null;
   ownerId: string | null; ownerName: string | null; evidenceCount: number;
+  /** From automated checks (migration 0021): passing | failing | partial. */
+  automatedStatus: 'passing' | 'failing' | 'partial' | null; statusSetBy: 'manual' | 'automation';
 }
 
 // ============================================================
@@ -92,6 +94,7 @@ export async function fetchControls(orgId: string, frameworkId: string) {
       status: a?.status ?? 'not_started', notes: a?.implementation_notes ?? null, updatedAt: a?.updated_at ?? null,
       ownerId: a?.owner_id ?? null, ownerName: a?.owner?.full_name ?? null,
       evidenceCount: a?.id ? (evidenceCounts.get(a.id) ?? 0) : 0,
+      automatedStatus: a?.automated_status ?? null, statusSetBy: a?.status_set_by === 'automation' ? 'automation' : 'manual',
     };
   });
   return { framework: fw, controls: rows };

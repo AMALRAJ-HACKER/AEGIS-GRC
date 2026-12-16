@@ -19,6 +19,7 @@ import {
   Search,
   LogOut,
   ChevronRight,
+  Radar,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useCurrentOrg } from '@/hooks/useOrg';
@@ -56,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: 'Operations',
     items: [
       { to: '/tasks', label: 'Tasks', icon: CheckSquare },
+      { to: '/checks', label: 'Automated Checks', icon: Radar },
       { to: '/evidence', label: 'Evidence Library', icon: FolderOpen },
       { to: '/assets', label: 'Assets', icon: Boxes },
       { to: '/vendors', label: 'Vendors', icon: Building2 },
