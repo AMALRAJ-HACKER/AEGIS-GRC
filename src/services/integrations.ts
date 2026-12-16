@@ -31,6 +31,9 @@ export interface ConnectorTarget {
 const SOURCE_LABELS: Record<string, string> = {
   github: 'GitHub',
   aws_snapshot: 'AWS Snapshot',
+  aws_live: 'AWS',
+  github_security: 'GitHub Security',
+  domain: 'Domain & Website',
 };
 
 function formatSourceName(source: string): string {

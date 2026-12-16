@@ -298,6 +298,14 @@ export function ControlsPage() {
                 <span className="hidden truncate text-xs text-ink-muted md:block">{c.ownerName ?? 'Unassigned'}</span>
                 <span>
                   <Badge label={controlLabel(c.status)} tone={controlTone(c.status)} />
+                  {c.automatedStatus && (
+                    <span
+                      title={c.automatedStatus === 'passing' ? 'Automated checks passing' : c.automatedStatus === 'failing' ? 'An automated check is failing' : 'Some automated checks could not be evaluated'}
+                      className={`ml-1.5 text-[10px] font-semibold uppercase tracking-wide ${c.automatedStatus === 'passing' ? 'text-emerald' : c.automatedStatus === 'failing' ? 'text-crimson' : 'text-ink-muted'}`}
+                    >
+                      Auto
+                    </span>
+                  )}
                 </span>
                 <ChevronRight size={15} className="hidden text-ink-muted md:block" />
               </Link>

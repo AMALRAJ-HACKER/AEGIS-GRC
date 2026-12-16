@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Copy, Send, Plus, Play, Link2, Plug, CheckCircle2, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { useCurrentOrg } from '@/hooks/useOrg';
@@ -22,6 +23,8 @@ import {
   type ConnectorTarget,
 } from '@/services/integrations';
 import { SAMPLE_AWS_PASS_SNAPSHOT, type StoredCheckResult } from '@/services/checkEngine';
+
+const EASY_SETUP_SOURCES = new Set(['domain', 'github_security']);
 
 type Tab = 'general' | 'team' | 'notifications' | 'integrations';
 
@@ -53,6 +56,7 @@ export function SettingsPage() {
   const { orgId, role, org, profile, userId } = useCurrentOrg().data ?? { orgId: '', role: 'staff', org: null, profile: null, userId: '' };
   const [tab, setTab] = useState<Tab>('general');
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   const members = useQuery({ queryKey: ['members', orgId], queryFn: () => fetchMembers(orgId), enabled: !!orgId });
   const invites = useQuery({ queryKey: ['invitations', orgId], queryFn: () => fetchInvitations(orgId), enabled: !!orgId && canManageTeam(role) });
@@ -89,6 +93,11 @@ export function SettingsPage() {
   const [runningTargetId, setRunningTargetId] = useState<string | null>(null);
 
   const openConnectModal = (source?: string) => {
+    // Easy-setup sources have their own page with domain/repo scanning and Fix-with-PR.
+    if (source && EASY_SETUP_SOURCES.has(source)) {
+      navigate('/checks');
+      return;
+    }
     const defaultSource = source ?? integrations.data?.[0]?.id ?? '';
     setSelectedSource(defaultSource);
     setScanError(null);
@@ -174,6 +183,10 @@ export function SettingsPage() {
     if (!orgId || !userId) return;
     setScanError(null);
     setScanNotice(null);
+    if (EASY_SETUP_SOURCES.has(target.source)) {
+      navigate('/checks');
+      return;
+    }
     if (target.source === 'github') {
       const [owner = '', repo = ''] = target.accountRepoId.split('/');
       if (!owner || !repo) {
@@ -563,7 +576,7 @@ export function SettingsPage() {
                 }}
               >
                 <option value="">Select integration…</option>
-                {(integrations.data ?? []).map((item) => (
+                {(integrations.data ?? []).filter((item) => !EASY_SETUP_SOURCES.has(item.id)).map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name} ({item.checksCount} checks)
                   </option>

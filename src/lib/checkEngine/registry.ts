@@ -4,6 +4,7 @@ import {
   evaluateGitHubOrg2FA,
   evaluateGitHubPrApprovals,
 } from './checks';
+import { DOMAIN_CHECKS, GITHUB_SECURITY_CHECKS } from './catalog';
 import type { ControlCheckDefinition } from './types';
 
 /**
@@ -102,6 +103,8 @@ export const CONTROLS_CHECKS: readonly ControlCheckDefinition[] = [
     linkedControlIds: ['CC6.6', 'CC7.1'],
     evaluate: (input, now) => evaluateAws('aws-sg-ssh-open', input, now),
   },
+  ...GITHUB_SECURITY_CHECKS,
+  ...DOMAIN_CHECKS,
 ] as const;
 
 const BY_ID = new Map<string, ControlCheckDefinition>(

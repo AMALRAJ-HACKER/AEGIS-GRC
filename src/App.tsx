@@ -31,6 +31,7 @@ import { VendorsPage } from '@/pages/vendors/VendorsPage';
 import { AIAssistantPage } from '@/pages/AIAssistantPage';
 import { AgentsPage } from '@/pages/agents/AgentsPage';
 import { PentestPage } from '@/pages/pentest/PentestPage';
+import { AutomatedChecksPage } from '@/pages/monitoring/AutomatedChecksPage';
 import { PentestNewPage } from '@/pages/pentest/PentestNewPage';
 import { PentestDetailPage } from '@/pages/pentest/PentestDetailPage';
 import { PentestImportPage } from '@/pages/pentest/PentestImportPage';
@@ -133,6 +134,7 @@ export default function App() {
             <Route path="/vendors" element={<VendorsPage />} />
             <Route path="/ai" element={<AIAssistantPage />} />
             <Route path="/agents" element={<AgentsPage />} />
+            <Route path="/checks" element={<AutomatedChecksPage />} />
             <Route path="/pentest" element={<PentestPage />} />
             <Route path="/pentest/new" element={<PentestNewPage />} />
             <Route path="/pentest/import" element={<PentestImportPage />} />

@@ -187,7 +187,7 @@ export async function fetchEvidenceChecks(orgId: string, evidenceId: string, che
   }));
 }
 
-async function resolveSoc2ControlIds(codes: string[]): Promise<Record<string, string>> {
+export async function resolveSoc2ControlIds(codes: string[]): Promise<Record<string, string>> {
   const unique = Array.from(new Set(codes));
   if (!unique.length) return {};
   try {
@@ -271,11 +271,39 @@ export async function runComplianceCheckScan(
     controlIdByCode,
   });
 
-  // Append-only insert into evidence (never update/delete)
+  await persistScanOutput({
+    organizationId: params.organizationId,
+    userId: params.userId,
+    source: params.source,
+    title: `${params.source === 'github' ? 'GitHub' : 'AWS Snapshot'} scan — ${accountRepoId}`,
+    accountRepoId,
+    output,
+  });
+
+  return {
+    evidence: output.evidence,
+    results: output.results,
+    sourceMode: 'local',
+  };
+}
+
+/**
+ * Append-only persistence of one scan: evidence row (SHA-256 hashed raw
+ * payload), one check_results row per (check, control), and an activity log.
+ */
+export async function persistScanOutput(params: {
+  organizationId: string;
+  userId: string;
+  source: string;
+  title: string;
+  accountRepoId: string;
+  output: { evidence: EvidenceRecord; results: CheckResultRecord[] };
+}) {
+  const { output } = params;
   const { error: evErr } = await supabase.from('evidence').insert({
     id: output.evidence.id,
     organization_id: params.organizationId,
-    title: `${params.source === 'github' ? 'GitHub' : 'AWS Snapshot'} scan — ${accountRepoId}`,
+    title: params.title,
     type: 'json',
     description: `Automated ${params.source} compliance evidence capture`,
     owner_id: params.userId,
@@ -317,7 +345,7 @@ export async function runComplianceCheckScan(
     resource_id: output.evidence.id,
     metadata: {
       source: params.source,
-      account_repo_id: accountRepoId,
+      account_repo_id: params.accountRepoId,
       sha256_hash: output.evidence.sha256_hash,
       counts: {
         pass: output.results.filter((r) => r.result === 'pass').length,
@@ -326,10 +354,4 @@ export async function runComplianceCheckScan(
       },
     },
   });
-
-  return {
-    evidence: output.evidence,
-    results: output.results,
-    sourceMode: 'local',
-  };
 }
