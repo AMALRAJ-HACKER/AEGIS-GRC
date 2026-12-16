@@ -106,19 +106,42 @@ export function AutomatedChecksPage() {
   };
 
   const domainScan = useMutation({
-    mutationFn: () => runDomainScan(orgId, domain),
+    mutationFn: (value: string) => runDomainScan(orgId, value),
     onSuccess: onScanDone,
     onError: (e: any) => setError(e?.message ?? 'Domain scan failed.'),
   });
 
   const repoScan = useMutation({
-    mutationFn: () => runGitHubSecurityScan(orgId, repoInput, token),
+    mutationFn: ({ repo, pat }: { repo: string; pat: string }) => runGitHubSecurityScan(orgId, repo, pat),
     onSuccess: onScanDone,
     onError: (e: any) => setError(e?.message ?? 'GitHub scan failed.'),
   });
 
-  const submitDomain = (e: FormEvent) => { e.preventDefault(); domainScan.mutate(); };
-  const submitRepo = (e: FormEvent) => { e.preventDefault(); repoScan.mutate(); };
+  // Read values from the form itself: browser autofill can fill a field without
+  // React seeing the change, which used to leave the scan buttons disabled.
+  const field = (e: FormEvent<HTMLFormElement>, name: string) =>
+    String(new FormData(e.currentTarget).get(name) ?? '').trim();
+
+  const submitDomain = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const value = field(e, 'domain');
+    if (!orgId) { setError('Your workspace is still loading. Try again in a moment.'); return; }
+    if (!value) { setError('Enter a domain to scan, such as yourcompany.com.'); return; }
+    setDomain(value);
+    setError(null);
+    domainScan.mutate(value);
+  };
+  const submitRepo = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const repo = field(e, 'repository');
+    const pat = field(e, 'github_token');
+    if (!orgId) { setError('Your workspace is still loading. Try again in a moment.'); return; }
+    if (!repo) { setError('Enter a repository as owner/repo or a GitHub URL.'); return; }
+    setRepoInput(repo);
+    setToken(pat);
+    setError(null);
+    repoScan.mutate({ repo, pat });
+  };
 
   return (
     <div className="w-full space-y-6">
@@ -144,9 +167,9 @@ export function AutomatedChecksPage() {
           <CardBody>
             <form onSubmit={submitDomain} className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="flex-1">
-                <Input label="Domain" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yourcompany.com" required />
+                <Input label="Domain" name="domain" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yourcompany.com" autoComplete="url" />
               </div>
-              <Button type="submit" loading={domainScan.isPending} disabled={!domain.trim()}>
+              <Button type="submit" loading={domainScan.isPending}>
                 <Globe size={15} /> Scan domain
               </Button>
             </form>
@@ -158,11 +181,14 @@ export function AutomatedChecksPage() {
           <CardBody>
             <form onSubmit={submitRepo} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input label="Repository" value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repo or GitHub URL" required />
+                <Input label="Repository" name="repository" value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repo or GitHub URL" autoComplete="off" />
                 <Input
                   label="Token (optional, kept in memory)"
+                  name="github_token"
                   type="password"
-                  autoComplete="off"
+                  autoComplete="new-password"
+                  data-1p-ignore
+                  data-lpignore="true"
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
                   placeholder="github_pat_…"
@@ -170,7 +196,7 @@ export function AutomatedChecksPage() {
                 />
               </div>
               <div className="flex justify-end">
-                <Button type="submit" loading={repoScan.isPending} disabled={!repoInput.trim()}>
+                <Button type="submit" loading={repoScan.isPending}>
                   <Github size={15} /> Scan repository
                 </Button>
               </div>
