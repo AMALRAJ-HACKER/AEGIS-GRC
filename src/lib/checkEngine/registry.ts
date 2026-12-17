@@ -1,3 +1,4 @@
+import { crosswalkFor } from './crosswalk';
 import { evaluateAws } from '../../../supabase/functions/_shared/awsAudit';
 import {
   evaluateGitHubBranchProtection,
@@ -119,6 +120,9 @@ export function getChecksBySource(source: string): ControlCheckDefinition[] {
   return CONTROLS_CHECKS.filter((check) => check.source === source);
 }
 
+/** Checks that provide evidence for a control: linked directly, or through the DPDP / CERT-In crosswalk. */
 export function getChecksForControl(controlCode: string): ControlCheckDefinition[] {
-  return CONTROLS_CHECKS.filter((check) => check.linkedControlIds.includes(controlCode));
+  return CONTROLS_CHECKS.filter(
+    (check) => check.linkedControlIds.includes(controlCode) || crosswalkFor(check.id).some((e) => e.controlCode === controlCode),
+  );
 }

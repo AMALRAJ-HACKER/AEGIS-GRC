@@ -45,7 +45,11 @@ const RESULT_RANK = { fail: 0, unknown: 1, pass: 2 } as const;
 function coverage() {
   const all = [...DOMAIN_CHECKS, ...GITHUB_SECURITY_CHECKS];
   const set = (k: 'soc2' | 'iso27001' | 'india') => new Set(all.flatMap((c) => [...(c.frameworks?.[k] ?? [])]));
-  return { checks: all.length, soc2: set('soc2').size, iso: set('iso27001').size, india: set('india').size };
+  const india = [...set('india')];
+  return {
+    checks: all.length, soc2: set('soc2').size, iso: set('iso27001').size,
+    dpdp: india.filter((l) => l.startsWith('DPDP')).length, certin: india.filter((l) => l.startsWith('CERT-In')).length,
+  };
 }
 
 function useCopy() {
@@ -106,19 +110,42 @@ export function AutomatedChecksPage() {
   };
 
   const domainScan = useMutation({
-    mutationFn: () => runDomainScan(orgId, domain),
+    mutationFn: (value: string) => runDomainScan(orgId, value),
     onSuccess: onScanDone,
     onError: (e: any) => setError(e?.message ?? 'Domain scan failed.'),
   });
 
   const repoScan = useMutation({
-    mutationFn: () => runGitHubSecurityScan(orgId, repoInput, token),
+    mutationFn: ({ repo, pat }: { repo: string; pat: string }) => runGitHubSecurityScan(orgId, repo, pat),
     onSuccess: onScanDone,
     onError: (e: any) => setError(e?.message ?? 'GitHub scan failed.'),
   });
 
-  const submitDomain = (e: FormEvent) => { e.preventDefault(); domainScan.mutate(); };
-  const submitRepo = (e: FormEvent) => { e.preventDefault(); repoScan.mutate(); };
+  // Read values from the form itself: browser autofill can fill a field without
+  // React seeing the change, which used to leave the scan buttons disabled.
+  const field = (e: FormEvent<HTMLFormElement>, name: string) =>
+    String(new FormData(e.currentTarget).get(name) ?? '').trim();
+
+  const submitDomain = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const value = field(e, 'domain');
+    if (!orgId) { setError('Your workspace is still loading. Try again in a moment.'); return; }
+    if (!value) { setError('Enter a domain to scan, such as yourcompany.com.'); return; }
+    setDomain(value);
+    setError(null);
+    domainScan.mutate(value);
+  };
+  const submitRepo = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const repo = field(e, 'repository');
+    const pat = field(e, 'github_token');
+    if (!orgId) { setError('Your workspace is still loading. Try again in a moment.'); return; }
+    if (!repo) { setError('Enter a repository as owner/repo or a GitHub URL.'); return; }
+    setRepoInput(repo);
+    setToken(pat);
+    setError(null);
+    repoScan.mutate({ repo, pat });
+  };
 
   return (
     <div className="w-full space-y-6">
@@ -127,26 +154,27 @@ export function AutomatedChecksPage() {
           <h1 className="font-display text-2xl font-medium tracking-tight text-navy sm:text-3xl">Automated Checks</h1>
           <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
             Scan a domain or a GitHub repository in seconds. Each result is saved as tamper-evident evidence, mapped to SOC 2,
-            ISO 27001 and DPDP, and comes with a fix. For some GitHub checks AEGIS can open the fix as a pull request.
+            ISO 27001, DPDP and CERT-In, and comes with a fix. For some GitHub checks AEGIS can open the fix as a pull request.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-xs">
           <Badge label={`${cov.checks} checks`} tone="info" />
           <Badge label={`${cov.soc2} SOC 2 controls`} tone="default" />
           <Badge label={`${cov.iso} ISO 27001 controls`} tone="default" />
-          <Badge label="DPDP §8(5)" tone="default" />
+          <Badge label={`${cov.dpdp} DPDP controls`} tone="default" />
+          <Badge label={`${cov.certin} CERT-In control${cov.certin === 1 ? '' : 's'}`} tone="default" />
         </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Domain scan" subtitle="No setup. HTTPS, HSTS, security headers, SPF, DMARC, DNSSEC, security.txt, exposed files." />
+          <CardHeader title="Domain scan" subtitle="No setup. HTTPS, HSTS, security headers, SPF, DMARC, DNSSEC, security.txt, exposed files, server clock." />
           <CardBody>
             <form onSubmit={submitDomain} className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="flex-1">
-                <Input label="Domain" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yourcompany.com" required />
+                <Input label="Domain" name="domain" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="yourcompany.com" autoComplete="url" />
               </div>
-              <Button type="submit" loading={domainScan.isPending} disabled={!domain.trim()}>
+              <Button type="submit" loading={domainScan.isPending}>
                 <Globe size={15} /> Scan domain
               </Button>
             </form>
@@ -158,11 +186,14 @@ export function AutomatedChecksPage() {
           <CardBody>
             <form onSubmit={submitRepo} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input label="Repository" value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repo or GitHub URL" required />
+                <Input label="Repository" name="repository" value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repo or GitHub URL" autoComplete="off" />
                 <Input
                   label="Token (optional, kept in memory)"
+                  name="github_token"
                   type="password"
-                  autoComplete="off"
+                  autoComplete="new-password"
+                  data-1p-ignore
+                  data-lpignore="true"
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
                   placeholder="github_pat_…"
@@ -170,7 +201,7 @@ export function AutomatedChecksPage() {
                 />
               </div>
               <div className="flex justify-end">
-                <Button type="submit" loading={repoScan.isPending} disabled={!repoInput.trim()}>
+                <Button type="submit" loading={repoScan.isPending}>
                   <Github size={15} /> Scan repository
                 </Button>
               </div>

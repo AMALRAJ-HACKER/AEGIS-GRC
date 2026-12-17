@@ -13,7 +13,8 @@ import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { useCurrentOrg } from '@/hooks/useOrg';
 import { fetchFrameworkCatalog, fetchFrameworkStats, activateFramework } from '@/services/api';
 import { exportFrameworkEvidencePack } from '@/services/evidencePackExport';
-import { canActivateFramework } from '@/lib/permissions';
+import { canActivateFramework, isAnalyst } from '@/lib/permissions';
+import { ScopeModal } from '@/components/frameworks/ScopeModal';
 import { logActivity } from '@/lib/format';
 
 type Tab = 'all' | 'active';
@@ -30,6 +31,7 @@ export function FrameworksPage() {
   const [q, setQ] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [exportBusyId, setExportBusyId] = useState<string | null>(null);
+  const [scopeTarget, setScopeTarget] = useState<{ id: string; name: string } | null>(null);
 
   const catalog = useQuery({ queryKey: ['frameworkCatalog'], queryFn: fetchFrameworkCatalog });
   const stats = useQuery({
@@ -51,9 +53,11 @@ export function FrameworksPage() {
       await logActivity(orgId, 'framework_activated', 'framework', framework.id, { controls: count });
       return count;
     },
-    onSuccess: () => {
+    onSuccess: (_count, framework) => {
       queryClient.invalidateQueries({ queryKey: ['frameworkStats', orgId] });
       queryClient.invalidateQueries({ queryKey: ['activity', orgId] });
+      // Supported frameworks ask their scoping questions straight away.
+      if (framework.supportLevel === 'core') setScopeTarget({ id: framework.id, name: framework.name });
     },
     onSettled: () => setBusyId(null),
   });
@@ -80,6 +84,9 @@ export function FrameworksPage() {
     }
     return list;
   }, [catalog.data, tab, q, statById]);
+
+  const coreFrameworks = frameworks.filter((f) => f.supportLevel === 'core');
+  const previewFrameworks = frameworks.filter((f) => f.supportLevel !== 'core');
 
   const activeCount = (stats.data ?? []).filter((s: any) => s.activated).length;
 
@@ -115,6 +122,93 @@ export function FrameworksPage() {
       </Card>
     );
   }
+
+  const renderCard = (f: any) => {
+    const stat = statById.get(f.id);
+    const isActive = !!stat?.activated;
+    return (
+      <Card key={f.id} className="flex flex-col p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-subtle text-navy">
+              <ShieldCheck size={18} strokeWidth={1.75} />
+            </div>
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-semibold text-navy">{f.name}</h3>
+              <p className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {f.version ? `v${f.version} · ` : ''}
+                {f.controlCount ?? 0} controls
+                {isActive && stat ? ` · ${stat.verified}/${stat.applicable} verified` : ''}
+              </p>
+            </div>
+          </div>
+          {isActive ? (
+            <ComplianceRing score={stat?.score ?? 0} size={48} />
+          ) : (
+            <Badge label="Available" tone="info" />
+          )}
+        </div>
+
+        <p className="mt-3 line-clamp-2 min-h-[32px] text-xs leading-relaxed text-ink-secondary">
+          {f.description || 'No description provided.'}
+        </p>
+
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {f.category && <Badge label={f.category} tone="neutral" />}
+          {f.supportLevel === 'core' ? <Badge label="Supported" tone="success" /> : <Badge label="Preview" tone="warning" />}
+          {isActive && stat?.needsEvidence > 0 && (
+            <Badge label={`${stat.needsEvidence} need evidence`} tone="warning" />
+          )}
+          {isActive && (
+            <Badge
+              label={stat?.score >= 70 ? 'On track' : stat?.score >= 40 ? 'In progress' : 'At risk'}
+              tone={stat?.score >= 70 ? 'success' : stat?.score >= 40 ? 'warning' : 'critical'}
+            />
+          )}
+        </div>
+
+        <div className="mt-4 flex items-center gap-2 border-t border-line pt-4">
+          {isActive ? (
+            <>
+              <Button size="sm" className="flex-1" onClick={() => navigate(`/frameworks/${f.id}`)}>
+                Open controls
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={exportBusyId === f.id}
+                disabled={!!exportBusyId}
+                title="Export evidence pack CSV"
+                onClick={() => handleExportPack(f.id)}
+              >
+                <Download size={13} stroke="currentColor" /> Pack
+              </Button>
+              {f.supportLevel === 'core' && (
+                <Button size="sm" variant="secondary" title="Choose which optional parts apply" onClick={() => setScopeTarget({ id: f.id, name: f.name })}>
+                  Scope
+                </Button>
+              )}
+              <Link to="/reports" className="px-1 text-xs font-semibold text-accent hover:underline">
+                PDF
+              </Link>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="flex-1"
+              disabled={!canActivateFramework(role) || busyId === f.id}
+              loading={busyId === f.id}
+              onClick={() => activate.mutate(f)}
+              title={canActivateFramework(role) ? 'Activate framework' : 'Requires an administrator'}
+            >
+              <Check size={14} stroke="currentColor" /> Activate
+            </Button>
+          )}
+        </div>
+      </Card>
+    );
+  };
 
   return (
     <div className="space-y-5">
@@ -174,84 +268,44 @@ export function FrameworksPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {frameworks.map((f) => {
-            const stat = statById.get(f.id);
-            const isActive = !!stat?.activated;
-            return (
-              <Card key={f.id} className="flex flex-col p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-subtle text-navy">
-                      <ShieldCheck size={18} strokeWidth={1.75} />
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="truncate text-sm font-semibold text-navy">{f.name}</h3>
-                      <p className="font-mono text-[11px] text-ink-muted tabular-nums">
-                        {f.version ? `v${f.version} · ` : ''}
-                        {f.controlCount ?? 0} controls
-                      </p>
-                    </div>
-                  </div>
-                  {isActive ? (
-                    <ComplianceRing score={stat?.score ?? 0} size={48} />
-                  ) : (
-                    <Badge label="Available" tone="info" />
-                  )}
-                </div>
-
-                <p className="mt-3 line-clamp-2 min-h-[32px] text-xs leading-relaxed text-ink-secondary">
-                  {f.description || 'No description provided.'}
+        <>
+          {coreFrameworks.length > 0 && (
+            <section className="space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold text-navy">Fully supported</h2>
+                <p className="text-xs text-ink-muted">
+                  Complete controls, scoping, auditor evidence guidance and evidence-backed readiness scores.
                 </p>
-
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  {f.category && <Badge label={f.category} tone="neutral" />}
-                  {isActive && (
-                    <Badge
-                      label={stat?.score >= 70 ? 'On track' : stat?.score >= 40 ? 'In progress' : 'At risk'}
-                      tone={stat?.score >= 70 ? 'success' : stat?.score >= 40 ? 'warning' : 'critical'}
-                    />
-                  )}
-                </div>
-
-                <div className="mt-4 flex items-center gap-2 border-t border-line pt-4">
-                  {isActive ? (
-                    <>
-                      <Button size="sm" className="flex-1" onClick={() => navigate(`/frameworks/${f.id}`)}>
-                        Open controls
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={exportBusyId === f.id}
-                        disabled={!!exportBusyId}
-                        title="Export evidence pack CSV"
-                        onClick={() => handleExportPack(f.id)}
-                      >
-                        <Download size={13} stroke="currentColor" /> Pack
-                      </Button>
-                      <Link to="/reports" className="px-1 text-xs font-semibold text-accent hover:underline">
-                        PDF
-                      </Link>
-                    </>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="flex-1"
-                      disabled={!canActivateFramework(role) || busyId === f.id}
-                      loading={busyId === f.id}
-                      onClick={() => activate.mutate(f)}
-                      title={canActivateFramework(role) ? 'Activate framework' : 'Requires admin or GRC analyst role'}
-                    >
-                      <Check size={14} stroke="currentColor" /> Activate
-                    </Button>
-                  )}
-                </div>
-              </Card>
-            );
-          })}
-        </div>
+              </div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {coreFrameworks.map(renderCard)}
+              </div>
+            </section>
+          )}
+          {previewFrameworks.length > 0 && (
+            <section className="space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold text-navy">Preview</h2>
+                <p className="text-xs text-ink-muted">
+                  Full control list is loaded; scoping and evidence guidance are still being added.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {previewFrameworks.map(renderCard)}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+      {scopeTarget && (
+        <ScopeModal
+          open
+          onClose={() => setScopeTarget(null)}
+          orgId={orgId}
+          frameworkId={scopeTarget.id}
+          frameworkName={scopeTarget.name}
+          canEdit={isAnalyst(role)}
+        />
       )}
     </div>
   );

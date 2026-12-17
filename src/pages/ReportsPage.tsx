@@ -13,6 +13,7 @@ import { TabIndicator } from '@/components/motion/TabIndicator';
 import { ExpandingActionButton } from '@/components/motion/ExpandingActionButton';
 import { AnimatedNumber } from '@/components/motion/AnimatedNumber';
 import { downloadCsv } from '@/lib/format';
+import { AuditReportCard } from '@/components/reports/AuditReportCard';
 
 type ReportType = 'Compliance Health' | 'Control Status Summary' | 'Evidence Coverage' | 'Risk Summary' | 'Task Progress';
 
@@ -106,6 +107,10 @@ export function ReportsPage() {
           framework: f.name,
           version: f.version,
           total: f.total,
+          applicable: f.applicable,
+          verified: f.verified,
+          needsEvidence: f.needsEvidence,
+          notApplicable: f.notApplicable,
           implemented: f.implemented,
           inProgress: f.inProgress,
           needsReview: f.needsReview,
@@ -156,7 +161,9 @@ export function ReportsPage() {
           activated: f.activated,
           score: f.score,
           total: f.total,
-          implemented: f.implemented,
+          applicable: f.applicable,
+          verified: f.verified,
+          needsEvidence: f.needsEvidence,
         })),
       );
     }
@@ -251,7 +258,7 @@ export function ReportsPage() {
                 <div>
                   <div className="text-sm font-semibold text-navy">{f.name}</div>
                   <div className="font-mono text-xs text-ink-muted tabular-nums">
-                    {f.implemented}/{f.total} implemented · {f.score}%
+                    {f.verified}/{f.applicable} verified · {f.score}%
                   </div>
                 </div>
                 <ComplianceRing score={f.score} size={42} />
@@ -350,10 +357,12 @@ export function ReportsPage() {
         </Card>
       )}
 
+      <AuditReportCard frameworks={activatedFrameworks} />
+
       {/* Framework Evidence Pack Export (§7) */}
       <Card>
         <CardHeader
-          title="Export Evidence Pack"
+          title="Automated evidence pack"
           subtitle="Auditor package per framework with automated check results, rule versions, SHA-256 hashes, verification guide, and manual controls (secrets excluded)."
           action={<FileCheck2 size={18} stroke="currentColor" className="text-accent" />}
         />

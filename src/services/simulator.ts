@@ -85,7 +85,7 @@ export interface TwinResult {
 }
 
 const CONTROL_SELECT =
-  'id,status,owner_id,framework_controls(control_id,title,framework_id,frameworks(id,name))';
+  'id,status,owner_id,framework_controls(*,frameworks(id,name))';
 
 const frameworkOf = (raw: any) => {
   const fc = Array.isArray(raw) ? raw[0] : raw;
@@ -170,7 +170,7 @@ export async function fetchTwinSnapshot(orgId: string): Promise<TwinSnapshot> {
       .eq('organization_id', orgId),
     supabase
       .from('frameworks')
-      .select('id,name,framework_controls(id)')
+      .select('id,name,framework_controls(*)')
       .order('name'),
   ]);
   if (aErr) throw aErr;
@@ -179,7 +179,7 @@ export async function fetchTwinSnapshot(orgId: string): Promise<TwinSnapshot> {
   if (tErr) throw tErr;
   if (fErr) throw fErr;
 
-  const controls: TwinControl[] = (assessmentRows ?? []).map((row: any) => ({
+  const controls: TwinControl[] = (assessmentRows ?? []).filter((row: any) => !row.framework_controls?.retired_at).map((row: any) => ({
     assessmentId: row.id,
     status: row.status,
     ownerId: row.owner_id ?? null,
@@ -215,7 +215,7 @@ export async function fetchTwinSnapshot(orgId: string): Promise<TwinSnapshot> {
     id: row.id,
     name: row.name,
     activated: activatedFrameworkIds.has(row.id),
-    controlCount: (row.framework_controls ?? []).length,
+    controlCount: (row.framework_controls ?? []).filter((c: any) => !c.retired_at).length,
   }));
 
   return {

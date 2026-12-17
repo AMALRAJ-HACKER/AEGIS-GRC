@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { severityFromScore, notify } from '@/lib/format';
 import { validateEvidenceFile } from '@/lib/fileValidation';
+import { controlReadiness, isEvidenceCurrent, summarizeReadiness, type EvidenceLite, type Readiness } from '@/lib/readiness';
 import { AI_UNAVAILABLE, cleanTaskText, groupOverdue, requireAIAnswer } from '@/lib/taskMessages';
 
 // ============================================================
@@ -9,48 +10,150 @@ import { AI_UNAVAILABLE, cleanTaskText, groupOverdue, requireAIAnswer } from '@/
 
 export interface FrameworkStat {
   id: string; name: string; slug: string; version: string; description: string; category: string;
+  supportLevel: 'core' | 'preview';
   total: number; implemented: number; inProgress: number; notStarted: number; needsReview: number; nonCompliant: number;
+  /** Readiness (see lib/readiness): applicable = total minus not applicable. */
+  applicable: number; verified: number; needsEvidence: number; failing: number; notApplicable: number;
+  /** verified / applicable, 0-100. Only evidence-backed controls count. */
   score: number; activated: boolean; lastAssessed: string | null;
 }
 
-export async function fetchFrameworkCatalog() {
-  const { data, error } = await supabase.from('frameworks').select('*, framework_controls(id)').order('category');
-  if (error) throw error;
-  return (data ?? []).map((f: any) => ({ ...f, controlCount: f.framework_controls?.length ?? 0, framework_controls: undefined }));
+/**
+ * Postgres "undefined column/table": the database is behind this build
+ * (migration 0023 not applied yet). Callers retry with the pre-0023 columns
+ * so the app keeps working until the migration runs.
+ */
+export function isSchemaBehind(error: any): boolean {
+  return ['42703', '42P01', 'PGRST204', 'PGRST205'].includes(error?.code);
 }
 
-/** Activated frameworks for the org with real compliance stats from compliance_assessments. */
+/** Evidence linked to the org's control assessments, keyed by assessment id. */
+async function fetchEvidenceByAssessment(orgId: string): Promise<Map<string, EvidenceLite[]>> {
+  const query = (cols: string) => supabase
+    .from('evidence_control_links')
+    .select(`control_assessment_id, evidence:evidence!inner(${cols})`)
+    .eq('evidence.organization_id', orgId);
+  let { data, error } = await query('id, status, expiry_date, organization_id, reviewed_at');
+  // Before migration 0026 nobody can approve evidence, so keep the earlier rule
+  // (pending evidence counts) rather than zeroing every score.
+  let legacy = false;
+  if (isSchemaBehind(error)) {
+    legacy = true;
+    ({ data, error } = await query('id, status, expiry_date, organization_id'));
+  }
+  if (error) throw error;
+  const map = new Map<string, EvidenceLite[]>();
+  (data ?? []).forEach((l: any) => {
+    if (!l.control_assessment_id || !l.evidence) return;
+    const list = map.get(l.control_assessment_id) ?? [];
+    const status = legacy && l.evidence.status === 'pending' ? 'approved' : l.evidence.status;
+    list.push({ status, expiry_date: l.evidence.expiry_date });
+    map.set(l.control_assessment_id, list);
+  });
+  return map;
+}
+
+export async function fetchFrameworkCatalog() {
+  let { data, error } = await supabase.from('frameworks').select('*, framework_controls(id, retired_at)').order('category');
+  if (isSchemaBehind(error)) ({ data, error } = await supabase.from('frameworks').select('*, framework_controls(id)').order('category'));
+  if (error) throw error;
+  return (data ?? []).map((f: any) => ({
+    ...f,
+    supportLevel: f.support_level === 'core' ? 'core' : 'preview',
+    controlCount: (f.framework_controls ?? []).filter((c: any) => !c.retired_at).length,
+    framework_controls: undefined,
+  }));
+}
+
+/** Every framework with the org's readiness stats (activated = has assessments). */
 export async function fetchFrameworkStats(orgId: string): Promise<FrameworkStat[]> {
-  const [{ data: frameworks, error: fErr }, { data: assessments, error: aErr }] = await Promise.all([
+  const loadAssessments = (cols: string) =>
+    supabase.from('compliance_assessments').select(cols).eq('organization_id', orgId);
+  const [{ data: frameworks, error: fErr }, first, evidenceByAssessment] = await Promise.all([
     supabase.from('frameworks').select('*').order('category'),
-    supabase.from('compliance_assessments').select('id, status, control_id, updated_at, framework_controls!inner(framework_id)').eq('organization_id', orgId),
+    loadAssessments('id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at, automation_coverage)'),
+    fetchEvidenceByAssessment(orgId),
   ]);
+  let { data: assessments, error: aErr } = first as { data: any[] | null; error: any };
+  // Older databases: without 0024 (automation_coverage), then without 0023 (retired_at).
+  for (const cols of [
+    'id, status, automated_status, control_id, updated_at, framework_controls!inner(framework_id, retired_at)',
+    'id, status, control_id, updated_at, framework_controls!inner(framework_id)',
+  ]) {
+    if (!isSchemaBehind(aErr)) break;
+    ({ data: assessments, error: aErr } = (await loadAssessments(cols)) as any);
+  }
   if (fErr) throw fErr;
   if (aErr) throw aErr;
 
   return (frameworks ?? []).map((f: any) => {
-    const mine = (assessments ?? []).filter((a: any) => a.framework_controls?.framework_id === f.id);
+    const mine = (assessments ?? []).filter(
+      (a: any) => a.framework_controls?.framework_id === f.id && !a.framework_controls?.retired_at,
+    );
     const count = (s: string) => mine.filter((a: any) => a.status === s).length;
-    const score = mine.length ? Math.round((count('implemented') / mine.length) * 100) : 0;
+    const r = summarizeReadiness(
+      mine.map((a: any) => ({
+        status: a.status, automatedStatus: a.automated_status,
+        automationCoverage: a.framework_controls?.automation_coverage ?? null,
+        evidence: evidenceByAssessment.get(a.id) ?? [],
+      })),
+    );
     const last = mine.map((a: any) => a.updated_at).filter(Boolean).sort().pop() ?? null;
     return {
       id: f.id, name: f.name, slug: f.slug, version: f.version, description: f.description, category: f.category,
+      supportLevel: f.support_level === 'core' ? 'core' : 'preview',
       total: mine.length, implemented: count('implemented'), inProgress: count('in_progress'),
       notStarted: count('not_started'), needsReview: count('needs_review'), nonCompliant: count('non_compliant'),
-      score, activated: mine.length > 0, lastAssessed: last,
+      applicable: r.applicable, verified: r.verified, needsEvidence: r.needsEvidence, awaitingReview: r.awaitingReview, failing: r.failing, notApplicable: r.notApplicable,
+      score: r.score, activated: mine.length > 0, lastAssessed: last,
     };
   });
 }
 
-/** Activate a framework for the org: seed a not_started assessment per control. */
+/**
+ * Activate a framework for the org: seed a not_started assessment per live
+ * control, then re-apply any scope the org saved before.
+ */
 export async function activateFramework(orgId: string, frameworkId: string) {
-  const { data: controls, error } = await supabase.from('framework_controls').select('id').eq('framework_id', frameworkId);
+  const { data: controls, error } = await supabase.from('framework_controls').select('*').eq('framework_id', frameworkId);
   if (error) throw error;
-  if (!controls?.length) return 0;
-  const rows = controls.map((c) => ({ organization_id: orgId, control_id: c.id, status: 'not_started' }));
+  const live = (controls ?? []).filter((c: any) => !c.retired_at);
+  if (!live.length) return 0;
+  const rows = live.map((c) => ({ organization_id: orgId, control_id: c.id, status: 'not_started' }));
   const { error: insErr } = await supabase.from('compliance_assessments').upsert(rows, { onConflict: 'organization_id,control_id', ignoreDuplicates: true });
   if (insErr) throw insErr;
-  return controls.length;
+  const { data: scope } = await supabase
+    .from('framework_scopes').select('answers').eq('organization_id', orgId).eq('framework_id', frameworkId).maybeSingle();
+  // (framework_scopes is missing before migration 0023: the error is ignored and nothing is re-applied.)
+  if (scope?.answers && Object.keys(scope.answers).length) await saveFrameworkScope(orgId, frameworkId, scope.answers);
+  return live.length;
+}
+
+// ============================================================
+// Framework scope (which optional parts of a framework apply)
+// ============================================================
+
+export interface ScopeQuestion { key: string; question: string; help: string | null; sort: number }
+
+export async function fetchFrameworkScope(orgId: string, frameworkId: string) {
+  const [{ data: questions, error: qErr }, { data: scope, error: sErr }] = await Promise.all([
+    supabase.from('framework_scope_questions').select('key, question, help, sort').eq('framework_id', frameworkId).order('sort'),
+    supabase.from('framework_scopes').select('answers, updated_at').eq('organization_id', orgId).eq('framework_id', frameworkId).maybeSingle(),
+  ]);
+  if (qErr && !isSchemaBehind(qErr)) throw qErr;
+  if (sErr && !isSchemaBehind(sErr)) throw sErr;
+  return {
+    questions: (questions ?? []) as ScopeQuestion[],
+    answers: ((scope?.answers ?? {}) as Record<string, boolean>),
+    answeredAt: (scope?.updated_at as string | undefined) ?? null,
+  };
+}
+
+/** Saves the answers and marks out-of-scope controls Not applicable (server-side, atomic). */
+export async function saveFrameworkScope(orgId: string, frameworkId: string, answers: Record<string, boolean>) {
+  const { data, error } = await supabase.rpc('apply_framework_scope', { p_org: orgId, p_framework: frameworkId, p_answers: answers });
+  if (error) throw error;
+  return data as { marked_not_applicable: number; restored: number };
 }
 
 // ============================================================
@@ -61,8 +164,18 @@ export interface ControlRow {
   assessmentId: string | null; controlId: string; controlCode: string; title: string; description: string;
   category: string; guidance: string; status: string; notes: string | null; updatedAt: string | null;
   ownerId: string | null; ownerName: string | null; evidenceCount: number;
+  /** Linked evidence that is not rejected or expired. */
+  currentEvidenceCount: number;
   /** From automated checks (migration 0021): passing | failing | partial. */
-  automatedStatus: 'passing' | 'failing' | 'partial' | null; statusSetBy: 'manual' | 'automation';
+  automatedStatus: 'passing' | 'failing' | 'partial' | null; statusSetBy: 'manual' | 'automation' | 'scope';
+  /** What an auditor expects to see (migration 0023). */
+  evidenceGuidance: string | null; reviewFrequency: string | null;
+  applicabilityKey: string | null; naReason: string | null;
+  /** 'partial': automated checks support this control but cannot prove it alone (migration 0024). */
+  automationCoverage: 'full' | 'partial' | null;
+  readiness: Readiness;
+  /** Periodic review (migration 0026). */
+  lastReviewedAt: string | null; nextReviewDue: string | null;
 }
 
 // ============================================================
@@ -70,33 +183,40 @@ export interface ControlRow {
 // ============================================================
 
 export async function fetchControls(orgId: string, frameworkId: string) {
-  const [{ data: fw, error: fwErr }, { data: controls, error: cErr }, { data: assessments, error: aErr }, { data: links }] = await Promise.all([
+  const [{ data: fw, error: fwErr }, { data: controls, error: cErr }, { data: assessments, error: aErr }, evidenceByAssessment] = await Promise.all([
     supabase.from('frameworks').select('*').eq('id', frameworkId).single(),
     supabase.from('framework_controls').select('*').eq('framework_id', frameworkId).order('control_id'),
     supabase
       .from('compliance_assessments')
       .select('*, owner:profiles!compliance_assessments_owner_id_fkey(full_name)')
       .eq('organization_id', orgId),
-    supabase.from('evidence_control_links').select('control_assessment_id'),
+    fetchEvidenceByAssessment(orgId),
   ]);
   if (fwErr) throw fwErr; if (cErr) throw cErr; if (aErr) throw aErr;
   const byControl = new Map((assessments ?? []).map((a: any) => [a.control_id, a]));
-  const evidenceCounts = new Map<string, number>();
-  (links ?? []).forEach((l: any) => {
-    if (!l.control_assessment_id) return;
-    evidenceCounts.set(l.control_assessment_id, (evidenceCounts.get(l.control_assessment_id) ?? 0) + 1);
-  });
-  const rows: ControlRow[] = (controls ?? []).map((c: any) => {
-    const a = byControl.get(c.id) as any;
-    return {
-      assessmentId: a?.id ?? null, controlId: c.id, controlCode: c.control_id, title: c.title,
-      description: c.description ?? '', category: c.category ?? 'General', guidance: c.implementation_guidance ?? '',
-      status: a?.status ?? 'not_started', notes: a?.implementation_notes ?? null, updatedAt: a?.updated_at ?? null,
-      ownerId: a?.owner_id ?? null, ownerName: a?.owner?.full_name ?? null,
-      evidenceCount: a?.id ? (evidenceCounts.get(a.id) ?? 0) : 0,
-      automatedStatus: a?.automated_status ?? null, statusSetBy: a?.status_set_by === 'automation' ? 'automation' : 'manual',
-    };
-  });
+  const rows: ControlRow[] = (controls ?? [])
+    .filter((c: any) => !c.retired_at)
+    .map((c: any) => {
+      const a = byControl.get(c.id) as any;
+      const evidence = a?.id ? (evidenceByAssessment.get(a.id) ?? []) : [];
+      const status = a?.status ?? 'not_started';
+      const automatedStatus = a?.automated_status ?? null;
+      return {
+        assessmentId: a?.id ?? null, controlId: c.id, controlCode: c.control_id, title: c.title,
+        description: c.description ?? '', category: c.category ?? 'General', guidance: c.implementation_guidance ?? '',
+        status, notes: a?.implementation_notes ?? null, updatedAt: a?.updated_at ?? null,
+        ownerId: a?.owner_id ?? null, ownerName: a?.owner?.full_name ?? null,
+        evidenceCount: evidence.length,
+        currentEvidenceCount: evidence.filter((e) => isEvidenceCurrent(e)).length,
+        automatedStatus,
+        statusSetBy: a?.status_set_by === 'automation' ? 'automation' : a?.status_set_by === 'scope' ? 'scope' : 'manual',
+        evidenceGuidance: c.evidence_guidance ?? null, reviewFrequency: c.review_frequency ?? null,
+        applicabilityKey: c.applicability_key ?? null, naReason: a?.na_reason ?? null,
+        automationCoverage: c.automation_coverage ?? null,
+        lastReviewedAt: a?.last_reviewed_at ?? null, nextReviewDue: a?.next_review_due ?? null,
+        readiness: controlReadiness({ status, automatedStatus, automationCoverage: c.automation_coverage ?? null, evidence }),
+      };
+    });
   return { framework: fw, controls: rows };
 }
 
@@ -115,9 +235,19 @@ export async function fetchControlActivity(assessmentId: string) {
 // Assessment management
 // ============================================================
 
-export async function setAssessmentStatus(assessmentId: string, status: string, notes?: string | null) {
+export async function setAssessmentStatus(assessmentId: string, status: string, notes?: string | null, naReason?: string | null) {
+  if (status === 'not_applicable' && !naReason?.trim()) {
+    throw new Error('Give a reason before marking a control Not applicable — auditors ask for it.');
+  }
   const { error } = await supabase.from('compliance_assessments')
-    .update({ status, ...(notes !== undefined ? { implementation_notes: notes } : {}), last_assessed_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .update({
+      status,
+      ...(notes !== undefined ? { implementation_notes: notes } : {}),
+      na_reason: status === 'not_applicable' ? naReason!.trim() : null,
+      scope_prior_status: null,
+      last_assessed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', assessmentId);
   if (error) throw error;
 }
@@ -351,6 +481,14 @@ export async function uploadEvidence(
 
   const path = `${orgId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
   const body: any = file.blob ?? file.uri;
+  // Fingerprint the exact bytes uploaded, so the file can be checked later.
+  let sha256: string | null = null;
+  if (file.blob && typeof crypto !== 'undefined' && crypto.subtle) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', await file.blob.arrayBuffer());
+      sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch { /* hashing is best-effort */ }
+  }
   const contentType = file.mimeType || 'application/octet-stream';
   const { error: upErr } = await supabase.storage.from('evidence').upload(path, body, {
     contentType,
@@ -359,11 +497,14 @@ export async function uploadEvidence(
   });
   if (upErr) throw upErr;
 
-  const { data, error } = await supabase.from('evidence').insert({
+  const row = {
     organization_id: orgId, title: meta.title, description: meta.description ?? null,
     type: file.name.split('.').pop()?.toLowerCase() ?? null, file_path: path, file_size: file.size ?? null,
     mime_type: file.mimeType ?? null, expiry_date: meta.expiry || null, owner_id: userId,
-  }).select().single();
+  };
+  // file_sha256 arrives with migration 0026; older databases get the row without it.
+  let { data, error } = await supabase.from('evidence').insert({ ...row, ...(sha256 ? { file_sha256: sha256 } : {}) }).select().single();
+  if (error && sha256 && isSchemaBehind(error)) ({ data, error } = await supabase.from('evidence').insert(row).select().single());
   if (error) throw error;
 
   if (meta.assessmentId) {
@@ -536,4 +677,82 @@ export async function addFrameworkControls(frameworkId: string, controls: Array<
   const { error } = await supabase.from('framework_controls').insert(rows);
   if (error) throw error;
   return rows.length;
+}
+
+// ============================================================
+// Control workflow (migration 0026): evidence review, periodic reviews, owners
+// ============================================================
+
+function workflowError(error: any): Error {
+  if (isSchemaBehind(error) || error?.code === 'PGRST202') {
+    return new Error('Evidence and control reviews are not set up yet. Run migration 0026_control_workflow.sql in Supabase.');
+  }
+  return new Error(error?.message ?? 'Something went wrong.');
+}
+
+/** Approve or reject uploaded evidence. The database enforces who may review. */
+export async function reviewEvidence(evidenceId: string, decision: 'approved' | 'rejected', note?: string) {
+  const { data, error } = await supabase.rpc('review_evidence', { p_evidence: evidenceId, p_decision: decision, p_note: note?.trim() || null });
+  if (error) throw workflowError(error);
+  return data;
+}
+
+export async function recordControlReview(assessmentId: string, outcome: 'effective' | 'needs_work', note: string) {
+  const { data, error } = await supabase.rpc('record_control_review', { p_assessment: assessmentId, p_outcome: outcome, p_note: note.trim() });
+  if (error) throw workflowError(error);
+  return data;
+}
+
+export interface ControlReview {
+  id: string; reviewed_at: string; outcome: 'effective' | 'needs_work'; note: string; evidence_count: number;
+  next_review_due: string | null; reviewer?: { full_name: string | null } | null;
+}
+
+export async function fetchControlReviews(assessmentId: string): Promise<ControlReview[]> {
+  const { data, error } = await supabase
+    .from('control_reviews')
+    .select('id, reviewed_at, outcome, note, evidence_count, next_review_due, reviewer:profiles!control_reviews_reviewed_by_fkey(full_name)')
+    .eq('assessment_id', assessmentId)
+    .order('reviewed_at', { ascending: false });
+  if (error) {
+    if (isSchemaBehind(error)) return [];
+    throw error;
+  }
+  return (data ?? []) as unknown as ControlReview[];
+}
+
+/** Opens tasks for reviews due within 14 days (also run daily by pg_cron). Never throws. */
+export async function syncReviewTasks(orgId: string): Promise<number> {
+  const { data, error } = await supabase.rpc('sync_review_tasks', { p_org: orgId });
+  return error ? 0 : Number(data ?? 0);
+}
+
+export async function bulkAssignOwner(assessmentIds: string[], ownerId: string | null) {
+  if (!assessmentIds.length) return 0;
+  const { error } = await supabase
+    .from('compliance_assessments')
+    .update({ owner_id: ownerId, updated_at: new Date().toISOString() })
+    .in('id', assessmentIds);
+  if (error) throw error;
+  return assessmentIds.length;
+}
+
+export interface PendingEvidence {
+  id: string; title: string; created_at: string; owner_id: string | null; expiry_date: string | null;
+  uploader?: { full_name: string | null } | null;
+  links?: { control_assessment_id: string }[];
+}
+
+/** Uploaded evidence waiting for a reviewer. */
+export async function fetchPendingEvidence(orgId: string): Promise<PendingEvidence[]> {
+  const { data, error } = await supabase
+    .from('evidence')
+    .select('id, title, created_at, owner_id, expiry_date, uploader:profiles!evidence_owner_id_fkey(full_name), links:evidence_control_links(control_assessment_id)')
+    .eq('organization_id', orgId)
+    .eq('source', 'manual')
+    .eq('status', 'pending')
+    .order('created_at', { ascending: true })
+    .limit(200);
+  if (error) throw error;
+  return (data ?? []) as unknown as PendingEvidence[];
 }

@@ -42,6 +42,13 @@ import { NotificationsPage } from '@/pages/NotificationsPage';
 import { ProfilePage } from '@/pages/ProfilePage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
+import { IncidentsPage } from '@/pages/incidents/IncidentsPage';
+import { MyWorkPage } from '@/pages/MyWorkPage';
+import { PoliciesPage } from '@/pages/policies/PoliciesPage';
+import { PolicyDetailPage } from '@/pages/policies/PolicyDetailPage';
+import { IncidentDetailPage } from '@/pages/incidents/IncidentDetailPage';
+import { PrivacyRequestsPage } from '@/pages/privacy/PrivacyRequestsPage';
+import { PrivacyRequestDetailPage } from '@/pages/privacy/PrivacyRequestDetailPage';
 import HomePage from '@/pages/HomePage';
 
 function Splash() {
@@ -115,11 +122,18 @@ export default function App() {
           <Route path="/onboarding" element={<Protected><OnboardingPage /></Protected>} />
           <Route element={<Protected><AppShell /></Protected>}>
             <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/my-work" element={<MyWorkPage />} />
             <Route path="/frameworks" element={<FrameworksPage />} />
             <Route path="/frameworks/add" element={<AddFrameworkPage />} />
             <Route path="/controls" element={<ControlsPage />} />
             <Route path="/frameworks/:frameworkId" element={<ControlsPage />} />
             <Route path="/frameworks/:frameworkId/controls/:controlId" element={<ControlDetailPage />} />
+            <Route path="/policies" element={<PoliciesPage />} />
+            <Route path="/policies/:templateKey" element={<PolicyDetailPage />} />
+            <Route path="/incidents" element={<IncidentsPage />} />
+            <Route path="/incidents/:incidentId" element={<IncidentDetailPage />} />
+            <Route path="/privacy-requests" element={<PrivacyRequestsPage />} />
+            <Route path="/privacy-requests/:requestId" element={<PrivacyRequestDetailPage />} />
             <Route path="/risks" element={<RisksPage />} />
             <Route path="/risks/new" element={<RiskFormPage />} />
             <Route path="/risks/:riskId" element={<RiskDetailPage />} />

@@ -1,6 +1,7 @@
 import { evaluateDomain, type DomainCheckId } from '../../../supabase/functions/_shared/domainAudit';
 import { evaluateGitHubSecurity, type GitHubSecurityCheckId } from './githubSecurity';
 import type { ControlCheckDefinition } from './types';
+import { crosswalkFor, indiaLabel } from './crosswalk';
 
 /**
  * Easy-setup automated checks:
@@ -25,13 +26,13 @@ const githubCheck = (
   def: Omit<ControlCheckDefinition, 'id' | 'version' | 'source' | 'evaluate'>,
 ): ControlCheckDefinition => ({ id, version: 1, source: 'github_security', evaluate: (input) => evaluateGitHubSecurity(id, input), ...def });
 
-export const DOMAIN_CHECKS: readonly ControlCheckDefinition[] = [
+const DOMAIN_CHECK_DEFS: ControlCheckDefinition[] = [
   domainCheck('dom-https-valid', {
     title: 'Website served over valid HTTPS',
     description: 'The site answers on HTTPS with a certificate browsers trust.',
     linkedControlIds: ['CC6.7'],
     severity: 'critical',
-    frameworks: { soc2: ['CC6.7'], iso27001: ['A.8.24'], india: ['DPDP §8(5)'] },
+    frameworks: { soc2: ['CC6.7'], iso27001: ['A.8.24'] },
     remediation: 'Issue a TLS certificate (Let\'s Encrypt, or your CDN or load balancer) and serve the site on port 443.',
   }),
   domainCheck('dom-http-redirect', {
@@ -39,7 +40,7 @@ export const DOMAIN_CHECKS: readonly ControlCheckDefinition[] = [
     description: 'Plain-HTTP requests are permanently redirected to HTTPS.',
     linkedControlIds: ['CC6.7'],
     severity: 'high',
-    frameworks: { soc2: ['CC6.7'], iso27001: ['A.8.24'], india: ['DPDP §8(5)'] },
+    frameworks: { soc2: ['CC6.7'], iso27001: ['A.8.24'] },
     remediation: 'Redirect every port-80 request to HTTPS with a 301.',
     fixSnippet: (input) => `# nginx\nserver {\n  listen 80;\n  server_name ${domainOf(input)};\n  return 301 https://$host$request_uri;\n}`,
   }),
@@ -101,13 +102,22 @@ export const DOMAIN_CHECKS: readonly ControlCheckDefinition[] = [
     description: 'Source control metadata and environment files are not publicly downloadable.',
     linkedControlIds: ['CC6.1'],
     severity: 'critical',
-    frameworks: { soc2: ['CC6.1'], iso27001: ['A.8.4', 'A.8.9'], india: ['DPDP §8(5)'] },
+    frameworks: { soc2: ['CC6.1'], iso27001: ['A.8.4', 'A.8.9'] },
     remediation: 'Remove these files from the web root, block dotfiles at the web server, and rotate any secrets that were exposed.',
     fixSnippet: () => `# nginx: deny all dotfiles except .well-known\nlocation ~ /\\.(?!well-known) {\n  deny all;\n  return 404;\n}`,
   }),
+  domainCheck('dom-clock-sync', {
+    title: 'Web server clock synchronised',
+    description: 'The HTTP Date header from the site is within 30 seconds of true time, indicating NTP synchronisation.',
+    linkedControlIds: ['CI-4'],
+    severity: 'medium',
+    frameworks: { iso27001: ['A.8.17'] },
+    remediation: 'Point every server at the NIC (samay1.nic.in, samay2.nic.in) or NPL (time.nplindia.org) NTP servers, as CERT-In Direction (i) requires, and keep the time service running.',
+    fixSnippet: () => `# /etc/chrony/chrony.conf\nserver samay1.nic.in iburst\nserver samay2.nic.in iburst\nserver time.nplindia.org iburst\n\n# then\nsudo systemctl restart chrony && chronyc tracking`,
+  }),
 ];
 
-export const GITHUB_SECURITY_CHECKS: readonly ControlCheckDefinition[] = [
+const GITHUB_SECURITY_CHECK_DEFS: ControlCheckDefinition[] = [
   githubCheck('gh-secret-scanning', {
     title: 'Secret scanning enabled',
     description: 'GitHub scans commits for leaked credentials.',
@@ -137,7 +147,7 @@ export const GITHUB_SECURITY_CHECKS: readonly ControlCheckDefinition[] = [
     description: 'No open Dependabot alerts of critical or high severity.',
     linkedControlIds: ['CC7.1'],
     severity: 'critical',
-    frameworks: { soc2: ['CC7.1'], iso27001: ['A.8.8'], india: ['DPDP §8(5)'] },
+    frameworks: { soc2: ['CC7.1'], iso27001: ['A.8.8'] },
     remediation: 'Merge the Dependabot security update PRs, or upgrade the affected packages manually.',
   }),
   githubCheck('gh-dependabot-config', {
@@ -184,3 +194,22 @@ export const GITHUB_SECURITY_CHECKS: readonly ControlCheckDefinition[] = [
     remediation: 'Repository → Settings → Actions → General → Workflow permissions → "Read repository contents".',
   }),
 ];
+
+/**
+ * Indian-regulation references come from the DPDP / CERT-In crosswalk and from
+ * CERT-In codes in linkedControlIds, so the labels can't drift from what the
+ * database actually records.
+ */
+function withIndiaRefs(defs: ControlCheckDefinition[]): readonly ControlCheckDefinition[] {
+  return defs.map((d) => {
+    const codes = [
+      ...d.linkedControlIds.filter((c) => c.startsWith('CI-') || c.startsWith('DPDP-')),
+      ...crosswalkFor(d.id).map((e) => e.controlCode),
+    ];
+    const india = Array.from(new Set(codes)).map(indiaLabel);
+    return india.length ? { ...d, frameworks: { ...d.frameworks, india } } : d;
+  });
+}
+
+export const DOMAIN_CHECKS = withIndiaRefs(DOMAIN_CHECK_DEFS);
+export const GITHUB_SECURITY_CHECKS = withIndiaRefs(GITHUB_SECURITY_CHECK_DEFS);

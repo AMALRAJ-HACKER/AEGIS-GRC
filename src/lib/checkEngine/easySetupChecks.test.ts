@@ -42,6 +42,8 @@ const domainPayload = (over: Partial<DomainPayload> = {}): DomainPayload => ({
       'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
       'x-content-type-options': 'nosniff',
     },
+    serverDate: 'Wed, 16 Dec 2026 00:00:01 GMT',
+    observedAt: '2026-12-16T00:00:00.400Z',
   },
   httpRedirect: { status: 'ok', statusCode: 301, location: 'https://example.com/' },
   securityTxt: { status: 'ok', statusCode: 200, found: true, hasContact: true, expires: '2099-01-01T00:00:00Z' },
@@ -283,12 +285,14 @@ describe('registry integration', () => {
     const ids = CONTROLS_CHECKS.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
     const fresh = CONTROLS_CHECKS.filter((c) => c.source === 'domain' || c.source === 'github_security');
-    expect(fresh).toHaveLength(18);
+    expect(fresh).toHaveLength(19);
     for (const c of fresh) {
-      expect(c.frameworks?.soc2?.length, c.id).toBeGreaterThan(0);
+      // Persisted codes are the SOC 2 references plus any CERT-In control linked directly (dom-clock-sync → CI-4).
+      const certIn = c.linkedControlIds.filter((code) => code.startsWith('CI-'));
+      if (!certIn.length) expect(c.frameworks?.soc2?.length, c.id).toBeGreaterThan(0);
       expect(c.frameworks?.iso27001?.length, c.id).toBeGreaterThan(0);
       expect(c.severity, c.id).toBeTruthy();
-      expect([...c.linkedControlIds].sort(), c.id).toEqual([...(c.frameworks?.soc2 ?? [])].sort());
+      expect([...c.linkedControlIds].sort(), c.id).toEqual([...(c.frameworks?.soc2 ?? []), ...certIn].sort());
     }
   });
 
