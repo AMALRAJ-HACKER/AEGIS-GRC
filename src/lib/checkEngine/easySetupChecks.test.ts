@@ -6,7 +6,7 @@ import {
   isPrivateAddress,
   normalizeDomain,
   type DomainPayload,
-} from '../../../supabase/functions/_shared/domainAudit';
+} from '@/vendor/aegis-checks/domainAudit';
 import {
   buildGitHubFix,
   evaluateGitHubSecurity,

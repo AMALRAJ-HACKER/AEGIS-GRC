@@ -1,0 +1,11 @@
+{
+  "_comment": "Accepted high/critical npm advisories. Each entry needs an id (npm advisory source id), a reason and an expiry (YYYY-MM-DD). Expired entries stop suppressing. Triaged 2026-12-19 for OpenSpec change make-ci-honest; all need a major upgrade tracked in the roadmap.",
+  "accepted": [
+    { "id": "1251043", "package": "react-router", "reason": "ReDoS in matchPath trailing-slash handling. Client-side only: route patterns are ours, and a slow match affects only the user's own tab. Fix needs react-router-dom 7 (major). Upgrade planned in Phase 1.", "expires": "2027-01-31" },
+    { "id": "1253286", "package": "vite", "reason": "Dev server RCE when network-exposed. Dev-only dependency, not used in production (static build). vite.config.ts was changed in this change from host:true to localhost-only (opt-in VITE_DEV_HOST). Fix needs vite 8 (major).", "expires": "2027-01-31" },
+    { "id": "1242658", "package": "vite (launch-editor)", "reason": "Windows-only launch-editor issue in the dev server. Dev-only; not shipped. Fix needs vite 8 (major).", "expires": "2027-01-31" },
+    { "id": "1139528", "package": "vitest", "reason": "Vitest UI server file read. We never run the UI server (CI uses `vitest run`). Fix needs vitest 5 (major).", "expires": "2027-01-31" },
+    { "id": "1241260", "package": "tinypool (via vitest)", "reason": "Prototype-pollution gadget reachable only through test worker options we control. Dev-only. Fixed by the vitest 5 upgrade.", "expires": "2027-01-31" },
+    { "id": "1241261", "package": "tinypool (via vitest)", "reason": "Same as 1241260. Dev-only. Fixed by the vitest 5 upgrade.", "expires": "2027-01-31" }
+  ]
+}

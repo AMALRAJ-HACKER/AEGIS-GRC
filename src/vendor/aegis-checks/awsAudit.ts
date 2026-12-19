@@ -256,7 +256,7 @@ export function evaluateAws(id: CheckId, input: unknown, now = new Date()): Deci
         return decide(summary.AccountMFAEnabled === 1, 'Root MFA is enabled.', 'Root MFA is disabled.');
       }
       const states = rows.filter(row => row.operation === 'GenerateCredentialReport').map(row => row.raw_payload.State);
-      requireData(states[states.length - 1] === 'COMPLETE');
+      requireData(states.at(-1) === 'COMPLETE');
       const users = credentialRows(one('GetCredentialReport'), summary.Users, now.getTime());
       if (id === USERS) {
         const consoleUsers = users.filter(u => u.user !== '<root_account>').filter(user => {

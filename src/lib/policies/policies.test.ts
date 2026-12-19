@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import { mobileMigration } from '@/test/backendPaths';
 import { PROFILE_FIELDS, missingPlaceholders, renderTemplate, validateAnswers, type Answers } from './engine';
 import { markdownToHtml } from './markdown';
 import { POLICY_TEMPLATES } from './templates';
@@ -44,7 +44,7 @@ describe('validateAnswers', () => {
 
 describe('templates', () => {
   const sql = ['0022_complete_framework_content.sql', '0023_core_frameworks_trust.sql']
-    .map((f) => readFileSync(resolve(__dirname, '../../../supabase/migrations', f), 'utf8')).join('\n');
+    .map((f) => readFileSync(mobileMigration(f), 'utf8')).join('\n');
 
   it('only reference controls that exist', () => {
     for (const t of POLICY_TEMPLATES) {

@@ -85,8 +85,17 @@ jobs:
       - name: 3. Install Dependencies
         run: npm ci --legacy-peer-deps
 
+      - name: Check out the mobile repo (Supabase source of truth)
+        uses: actions/checkout@v4
+        with:
+          repository: AMALRAJ-HACKER/AEGIS-GRC-MOBILE
+          path: mobile-repo
+          fetch-depth: 1
+
       - name: 4. Run Vitest Suite
         run: npm test
+        env:
+          MOBILE_REPO: ${{ github.workspace }}/mobile-repo
 
   # =========================================================================
   # Stage 4: Dependency Security Audit (Parallel Stage)
@@ -107,16 +116,42 @@ jobs:
           node-version: 20
           cache: 'npm'
 
-      - name: 3. Run npm audit
-        run: npm audit --audit-level=high || true
-        continue-on-error: true
+      - name: 3. Install Dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: 4. Audit gate (blocks unaccepted high/critical advisories)
+        run: npm run audit:gate
+
+  # =========================================================================
+  # Stage 4b: Schema source of truth (Parallel Stage)
+  # =========================================================================
+  schema-source:
+    name: 4b. Schema Source Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Check out the mobile repo (Supabase source of truth)
+        uses: actions/checkout@v4
+        with:
+          repository: AMALRAJ-HACKER/AEGIS-GRC-MOBILE
+          path: mobile-repo
+          fetch-depth: 1
+
+      - name: 2. No migrations here; vendored evaluators match mobile
+        run: node scripts/check-schema-source.mjs
+        env:
+          MOBILE_REPO: ${{ github.workspace }}/mobile-repo
 
   # =========================================================================
   # Stage 5: Production Build (Converging Stage)
   # =========================================================================
   production-build:
     name: 5. Production Build (Vite)
-    needs: [typecheck, lint, unit-tests, security-audit]
+    needs: [typecheck, lint, unit-tests, security-audit, schema-source]
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -151,21 +186,35 @@ jobs:
   # Stage 6: Release Attestation & Summary (Final Stage)
   # =========================================================================
   pipeline-summary:
-    name: 6. Release Attestation
-    needs: [production-build]
+    name: 6. Pipeline Summary
+    if: always()
+    needs: [typecheck, lint, unit-tests, security-audit, schema-source, production-build]
     runs-on: ubuntu-latest
 
     steps:
-      - name: Publish CI Attestation Summary
+      - name: Publish real stage results
+        env:
+          R_TYPECHECK: ${{ needs.typecheck.result }}
+          R_LINT: ${{ needs.lint.result }}
+          R_UNIT: ${{ needs.unit-tests.result }}
+          R_AUDIT: ${{ needs.security-audit.result }}
+          R_SCHEMA: ${{ needs.schema-source.result }}
+          R_BUILD: ${{ needs.production-build.result }}
         run: |
-          echo "## 🛡️ AEGIS GRC — Enterprise Pipeline Attestation" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Pipeline Stage | Engine | Result |" >> $GITHUB_STEP_SUMMARY
-          echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
-          echo "| **1. Setup & TypeCheck** | TypeScript (\`tsc -b\`) | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **2. Code Quality** | ESLint Flat Config | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **3. Unit Tests** | Vitest Engine | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| **4. Security Audit** | npm audit | 🔒 Verified |" >> $GITHUB_STEP_SUMMARY
-          echo "| **5. Production Build** | Vite Bundler | 📦 Compiled (\`dist/\`) |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "🎉 **All stages passed successfully.** Production artifact \`aegis-grc-dist\` is archived and verified." >> $GITHUB_STEP_SUMMARY
+          icon() { case "$1" in success) echo "✅ passed";; skipped) echo "⏭️ skipped";; cancelled) echo "⏹️ cancelled";; *) echo "❌ $1";; esac; }
+          {
+            echo "## AEGIS GRC CI results"
+            echo ""
+            echo "| Stage | Result |"
+            echo "|---|---|"
+            echo "| TypeCheck | $(icon "$R_TYPECHECK") |"
+            echo "| Lint (errors block) | $(icon "$R_LINT") |"
+            echo "| Unit tests | $(icon "$R_UNIT") |"
+            echo "| Audit gate | $(icon "$R_AUDIT") |"
+            echo "| Schema source | $(icon "$R_SCHEMA") |"
+            echo "| Production build | $(icon "$R_BUILD") |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for r in "$R_TYPECHECK" "$R_LINT" "$R_UNIT" "$R_AUDIT" "$R_SCHEMA" "$R_BUILD"; do
+            [ "$r" = success ] || { echo "At least one stage did not pass."; exit 1; }
+          done
+          echo "All stages passed."

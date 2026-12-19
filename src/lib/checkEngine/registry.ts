@@ -1,5 +1,5 @@
 import { crosswalkFor } from './crosswalk';
-import { evaluateAws } from '../../../supabase/functions/_shared/awsAudit';
+import { evaluateAws } from '@/vendor/aegis-checks/awsAudit';
 import {
   evaluateGitHubBranchProtection,
   evaluateGitHubOrg2FA,

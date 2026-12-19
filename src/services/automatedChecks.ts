@@ -3,7 +3,7 @@ import { supabase } from '@/lib/supabase';
 import {
   collectDomainBrowser,
   normalizeDomain,
-} from '../../supabase/functions/_shared/domainAudit';
+} from '@/vendor/aegis-checks/domainAudit';
 import {
   CONTROLS_CHECKS,
   fetchGitHubSecurityPayload,

@@ -9,7 +9,7 @@ import { logActivity, roleLabel } from '@/lib/format';
 import { Card, CardHeader, CardBody } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Input, Select, Textarea } from '@/components/ui/Input';
+import { Input, Select } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { Skeleton } from '@/components/ui/States';
 import { Tabs } from '@/components/ui/Tabs';
@@ -22,9 +22,12 @@ import {
   runComplianceCheckScan,
   type ConnectorTarget,
 } from '@/services/integrations';
-import { SAMPLE_AWS_PASS_SNAPSHOT, type StoredCheckResult } from '@/services/checkEngine';
+import { type StoredCheckResult } from '@/services/checkEngine';
 
 const EASY_SETUP_SOURCES = new Set(['domain', 'github_security']);
+// Sources this dialog can scan. Each runs on the server; pasted configuration is
+// never evaluated as automated evidence (upload it as manual evidence instead).
+const SERVER_SCAN_SOURCES = new Set(['github']);
 
 type Tab = 'general' | 'team' | 'notifications' | 'integrations';
 
@@ -86,7 +89,6 @@ export function SettingsPage() {
   const [ghRepo, setGhRepo] = useState('');
   const [ghOrg, setGhOrg] = useState('');
   const [ghToken, setGhToken] = useState('');
-  const [awsSnapshotText, setAwsSnapshotText] = useState(() => JSON.stringify(SAMPLE_AWS_PASS_SNAPSHOT, null, 2));
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [selectedEvidenceId, setSelectedEvidenceId] = useState<string | null>(null);
@@ -145,18 +147,6 @@ export function SettingsPage() {
           },
         });
       }
-      if (selectedSource === 'aws_snapshot') {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(awsSnapshotText);
-        } catch {
-          throw new Error('Paste a valid AWS snapshot JSON object.');
-        }
-        return createConnection(orgId, userId, {
-          source: 'aws_snapshot',
-          awsSnapshot: parsed,
-        });
-      }
       throw new Error(`Unsupported connector source "${selectedSource}".`);
     },
     onSuccess: (res) => {
@@ -165,7 +155,7 @@ export function SettingsPage() {
       const failCount = res.results.filter((x) => x.result === 'fail').length;
       const unknownCount = res.results.filter((x) => x.result === 'unknown').length;
       setScanNotice(
-        `${res.evidence.source === 'github' ? 'GitHub' : 'AWS Snapshot'} scan complete for ${res.evidence.account_repo_id} — Pass: ${passCount} · Fail: ${failCount} · Unknown: ${unknownCount}`,
+        `GitHub scan complete for ${res.evidence.account_repo_id} — Pass: ${passCount} · Fail: ${failCount} · Unknown: ${unknownCount}`,
       );
       setShowConnect(false);
       queryClient.invalidateQueries({ queryKey: ['int-conns', orgId] });
@@ -564,7 +554,6 @@ export function SettingsPage() {
               setShowConnect(false);
             }}
             title="New Connection"
-            wide={selectedSource === 'aws_snapshot'}
           >
             <form onSubmit={submitConnect} className="space-y-4">
               <Select
@@ -576,7 +565,7 @@ export function SettingsPage() {
                 }}
               >
                 <option value="">Select integration…</option>
-                {(integrations.data ?? []).filter((item) => !EASY_SETUP_SOURCES.has(item.id)).map((item) => (
+                {(integrations.data ?? []).filter((item) => SERVER_SCAN_SOURCES.has(item.id)).map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name} ({item.checksCount} checks)
                   </option>
@@ -619,21 +608,6 @@ export function SettingsPage() {
                 </div>
               )}
 
-              {selectedSource === 'aws_snapshot' && (
-                <div className="space-y-3">
-                  <p className="text-xs text-ink-secondary">
-                    Evaluates 7 SOC 2 predicates (Root MFA, IAM MFA, S3 Public Access Block, CloudTrail, EBS/S3 encryption, 90d keys, SG SSH).
-                  </p>
-                  <Textarea
-                    label="AWS Snapshot JSON"
-                    rows={10}
-                    value={awsSnapshotText}
-                    onChange={(e) => setAwsSnapshotText(e.target.value)}
-                    className="font-mono text-xs"
-                  />
-                </div>
-              )}
-
               {scanError && (
                 <p className="rounded-control border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-crimson">
                   {scanError}
@@ -657,11 +631,7 @@ export function SettingsPage() {
                   loading={connectAndScan.isPending}
                   disabled={!selectedSource}
                 >
-                  {selectedSource === 'github'
-                    ? 'Run GitHub Checks'
-                    : selectedSource === 'aws_snapshot'
-                      ? 'Run AWS Snapshot Checks'
-                      : 'Connect'}
+                  {selectedSource === 'github' ? 'Run GitHub Checks' : 'Connect'}
                 </Button>
               </div>
             </form>

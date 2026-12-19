@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mobileMigration } from '@/test/backendPaths';
 import { describe, expect, it } from 'vitest';
-import { evaluateDomain } from '../../../supabase/functions/_shared/domainAudit';
+import { evaluateDomain } from '@/vendor/aegis-checks/domainAudit';
 import { CHECK_CROSSWALK, indiaLabel } from './crosswalk';
 import { DOMAIN_CHECKS, GITHUB_SECURITY_CHECKS } from './catalog';
 import { CONTROLS_CHECKS, getChecksForControl } from './registry';
 
-const sql = readFileSync(resolve(__dirname, '../../../supabase/migrations/0024_dpdp_certin_automation.sql'), 'utf8');
+const sql = readFileSync(mobileMigration('0024_dpdp_certin_automation.sql'), 'utf8');
 
 function sqlCrosswalk() {
   const block = sql.slice(sql.indexOf('insert into public.check_control_crosswalk'), sql.indexOf('on conflict (check_id, control_code)'));

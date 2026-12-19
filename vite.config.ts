@@ -9,6 +9,9 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    host: true,
+    // Localhost only by default: vite 5 has an open RCE advisory for network-exposed
+    // dev servers (see audit-allowlist.json). For LAN/device testing run
+    // `VITE_DEV_HOST=0.0.0.0 npm run dev` on a trusted network.
+    host: process.env.VITE_DEV_HOST || 'localhost',
   },
 });

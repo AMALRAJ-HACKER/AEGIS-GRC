@@ -1,10 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import {
   CONTROLS_CHECKS,
-  fetchGitHubCheckPayload,
   redactGitHubSecrets,
-  runChecks,
-  stripSensitiveFields,
   type CheckResultRecord,
   type CheckResultState,
   type ControlCheckDefinition,
@@ -36,71 +33,22 @@ export interface StoredCheckResult extends CheckResultRecord {
 export interface RunCheckScanParams {
   organizationId: string;
   userId: string;
-  source: 'github' | 'aws_snapshot';
+  /** Only server-collected sources can be scanned from the app. */
+  source: 'github';
   github?: {
     owner: string;
     repo: string;
     org?: string;
     token?: string;
   };
-  awsSnapshot?: unknown;
   accountRepoId?: string;
 }
 
 export interface RunCheckScanResponse {
   evidence: EvidenceRecord;
   results: CheckResultRecord[];
-  sourceMode: 'edge' | 'local';
+  sourceMode: 'edge';
 }
-
-export const SAMPLE_AWS_PASS_SNAPSHOT = {
-  accountId: '123456789012',
-  region: 'ap-south-1',
-  snapshotCapturedAt: new Date().toISOString(),
-  iam: {
-    accountSummary: { AccountMFAEnabled: 1 },
-    users: [
-      { userName: 'sec-admin', hasConsoleAccess: true, mfaEnabled: true },
-      { userName: 'ci-bot', hasConsoleAccess: false, mfaEnabled: false },
-    ],
-    accessKeys: [
-      {
-        accessKeyId: 'AKIAEXAMPLE001',
-        status: 'Active',
-        createDate: new Date(Date.now() - 15 * 86400000).toISOString(),
-      },
-    ],
-  },
-  s3: {
-    buckets: [
-      {
-        name: 'aegis-prod-audit-logs',
-        defaultEncryptionEnabled: true,
-        publicAccessBlock: {
-          BlockPublicAcls: true,
-          IgnorePublicAcls: true,
-          BlockPublicPolicy: true,
-          RestrictPublicBuckets: true,
-        },
-      },
-    ],
-  },
-  cloudtrail: {
-    trails: [
-      { name: 'org-trail', isMultiRegionTrail: true, isLogging: true },
-    ],
-  },
-  encryption: { ebsDefaultEncryptionEnabled: true },
-  ec2: {
-    securityGroups: [
-      {
-        groupId: 'sg-0123456789abcdef0',
-        groupName: 'app-https-only',
-        ingressRules: [{ ipProtocol: 'tcp', fromPort: 443, toPort: 443, cidrs: ['0.0.0.0/0'] }],
-      },
-    ],
-  },
-};
 
 export interface ControlsCheckRow {
   id: string;
@@ -187,171 +135,46 @@ export async function fetchEvidenceChecks(orgId: string, evidenceId: string, che
   }));
 }
 
-export async function resolveSoc2ControlIds(codes: string[]): Promise<Record<string, string>> {
-  const unique = Array.from(new Set(codes));
-  if (!unique.length) return {};
-  try {
-    const { data } = await supabase
-      .from('framework_controls')
-      .select('id, control_id, frameworks!inner(slug)')
-      .eq('frameworks.slug', 'soc2')
-      .in('control_id', unique);
-    const map: Record<string, string> = {};
-    (data ?? []).forEach((row: any) => {
-      if (row.control_id && row.id) map[row.control_id] = row.id;
-    });
-    return map;
-  } catch {
-    return {};
+/** Raised when the server-side collector cannot run a scan. Nothing is recorded. */
+export class ScanUnavailableError extends Error {
+  constructor(reason: string) {
+    super(
+      `Automated checks run on the AEGIS server and it could not complete this scan (${reason}). ` +
+        'Nothing was recorded. Try again, or check the connection in Settings.',
+    );
+    this.name = 'ScanUnavailableError';
   }
 }
 
+/**
+ * Runs a compliance scan on the server (`run-compliance-checks` edge function).
+ * Evidence and check results are written only by the server, with the raw
+ * payload, its SHA-256 hash and the rule version (OpenSpec: evidence-integrity).
+ * There is deliberately no browser fallback: if the server cannot run the
+ * scan, it fails and nothing is written.
+ */
 export async function runComplianceCheckScan(
   params: RunCheckScanParams,
+  invoke: typeof supabase.functions.invoke = supabase.functions.invoke.bind(supabase.functions),
 ): Promise<RunCheckScanResponse> {
-  // Prefer the Edge Function so any GitHub token never leaves the server boundary.
+  let data: any;
+  let error: any;
   try {
-    const { data, error } = await supabase.functions.invoke('run-compliance-checks', {
+    ({ data, error } = await invoke('run-compliance-checks', {
       body: {
         organization_id: params.organizationId,
         source: params.source,
         github: params.github,
-        aws_snapshot: params.awsSnapshot,
         account_repo_id: params.accountRepoId,
       },
-    });
-    if (!error && data?.evidence && Array.isArray(data?.results)) {
-      return {
-        evidence: data.evidence,
-        results: data.results,
-        sourceMode: 'edge',
-      };
-    }
-    if (data?.error) throw new Error(String(data.error));
+    }));
   } catch (err: any) {
-    console.warn(
-      '[AEGIS] run-compliance-checks edge unavailable, using local deterministic engine:',
-      redactGitHubSecrets(String(err?.message ?? err)),
-    );
+    throw new ScanUnavailableError(redactGitHubSecrets(String(err?.message ?? err)));
   }
-
-  let accountRepoId = params.accountRepoId?.trim() || 'unknown-target';
-  let rawPayload: unknown = params.awsSnapshot ?? null;
-
-  if (params.source === 'github') {
-    const owner = params.github?.owner?.trim() ?? '';
-    const repo = params.github?.repo?.trim() ?? '';
-    accountRepoId = owner && repo ? `${owner}/${repo}` : accountRepoId;
-    rawPayload = stripSensitiveFields(
-      await fetchGitHubCheckPayload({
-        owner,
-        repo,
-        org: params.github?.org,
-        token: params.github?.token,
-      }),
-    );
-  } else {
-    const snap = params.awsSnapshot as any;
-    if (snap && typeof snap === 'object' && typeof snap.accountId === 'string' && snap.accountId.trim()) {
-      accountRepoId = snap.accountId.trim();
-    }
+  if (data?.error) throw new ScanUnavailableError(redactGitHubSecrets(String(data.error)));
+  if (error) throw new ScanUnavailableError(redactGitHubSecrets(String(error?.message ?? error)));
+  if (!data?.evidence || !Array.isArray(data?.results)) {
+    throw new ScanUnavailableError('the server returned an incomplete response');
   }
-
-  const neededCodes = CONTROLS_CHECKS
-    .filter((c) => c.source === params.source)
-    .flatMap((c) => [...c.linkedControlIds]);
-  const controlIdByCode = await resolveSoc2ControlIds(neededCodes);
-
-  const output = runChecks({
-    organizationId: params.organizationId,
-    source: params.source,
-    accountRepoId,
-    rawPayload,
-    evaluatedBy: params.userId,
-    controlIdByCode,
-  });
-
-  await persistScanOutput({
-    organizationId: params.organizationId,
-    userId: params.userId,
-    source: params.source,
-    title: `${params.source === 'github' ? 'GitHub' : 'AWS Snapshot'} scan — ${accountRepoId}`,
-    accountRepoId,
-    output,
-  });
-
-  return {
-    evidence: output.evidence,
-    results: output.results,
-    sourceMode: 'local',
-  };
-}
-
-/**
- * Append-only persistence of one scan: evidence row (SHA-256 hashed raw
- * payload), one check_results row per (check, control), and an activity log.
- */
-export async function persistScanOutput(params: {
-  organizationId: string;
-  userId: string;
-  source: string;
-  title: string;
-  accountRepoId: string;
-  output: { evidence: EvidenceRecord; results: CheckResultRecord[] };
-}) {
-  const { output } = params;
-  const { error: evErr } = await supabase.from('evidence').insert({
-    id: output.evidence.id,
-    organization_id: params.organizationId,
-    title: params.title,
-    type: 'json',
-    description: `Automated ${params.source} compliance evidence capture`,
-    owner_id: params.userId,
-    file_path: null,
-    mime_type: 'application/json',
-    status: 'approved',
-    version: 1,
-    source: output.evidence.source,
-    account_repo_id: output.evidence.account_repo_id,
-    raw_payload: output.evidence.raw_payload,
-    sha256_hash: output.evidence.sha256_hash,
-    captured_at: output.evidence.captured_at,
-  });
-  if (evErr) throw evErr;
-
-  if (output.results.length) {
-    const { error: resErr } = await supabase.from('check_results').insert(
-      output.results.map((r) => ({
-        organization_id: r.organization_id,
-        check_id: r.check_id,
-        result: r.result,
-        evidence_id: r.evidence_id,
-        control_id: r.control_id,
-        control_code: r.control_code,
-        rule_version: r.rule_version,
-        reason: r.reason,
-        evaluated_at: r.evaluated_at,
-        evaluated_by: r.evaluated_by,
-      })),
-    );
-    if (resErr) throw resErr;
-  }
-
-  await supabase.from('activity_logs').insert({
-    organization_id: params.organizationId,
-    actor_id: params.userId,
-    action: 'compliance_check_run',
-    resource_type: 'evidence',
-    resource_id: output.evidence.id,
-    metadata: {
-      source: params.source,
-      account_repo_id: params.accountRepoId,
-      sha256_hash: output.evidence.sha256_hash,
-      counts: {
-        pass: output.results.filter((r) => r.result === 'pass').length,
-        fail: output.results.filter((r) => r.result === 'fail').length,
-        unknown: output.results.filter((r) => r.result === 'unknown').length,
-      },
-    },
-  });
+  return { evidence: data.evidence, results: data.results, sourceMode: 'edge' };
 }

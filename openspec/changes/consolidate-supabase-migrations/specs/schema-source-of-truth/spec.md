@@ -17,6 +17,13 @@ All migrations, edge functions, SQL tests and rollback scripts for the shared Su
 - **WHEN** a developer opens `supabase/` in the web repository
 - **THEN** a README explains that the schema lives in the mobile repository and how to run it
 
+### Requirement: Shared evaluator copies stay identical to the source
+Where a client needs pure check-evaluation code that the server also runs, it SHALL use a vendored copy that is byte-identical to the mobile repository's version, and CI SHALL fail when they differ.
+
+#### Scenario: Evaluator changed only in the web copy
+- **WHEN** a file in the web repository's vendored evaluator folder differs from the mobile repository's `_shared` file of the same name
+- **THEN** the drift check fails and tells the developer to run the sync command
+
 ### Requirement: Unsafe historical migrations are retired, not applied
 Migrations known to be broken or unsafe SHALL be kept only for reference in a folder that migration tooling does not apply, with the reason recorded.
 

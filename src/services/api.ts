@@ -635,8 +635,11 @@ export async function askAI(orgId: string, query: string, context?: string): Pro
 }
 /** Create a new framework for the org — seeds not_started assessments per control. */
 export async function createFramework(orgId: string, fields: { name: string; category: string; version?: string; description?: string }) {
+  // Custom frameworks belong to the org (migration 0028); only its admins can write them.
   const { data, error } = await supabase.from('frameworks').insert({
-    name: fields.name.trim(), category: fields.category.trim(), version: fields.version?.trim() ?? '', description: fields.description?.trim() ?? ''
+    name: fields.name.trim(), slug: customFrameworkSlug(orgId, fields.name), category: fields.category.trim(),
+    version: fields.version?.trim() ?? '', description: fields.description?.trim() ?? '',
+    is_demo: false, owner_organization_id: orgId,
   }).select().single();
   if (error) throw error;
   if (!data?.id) return data;
@@ -646,11 +649,18 @@ export async function createFramework(orgId: string, fields: { name: string; cat
   return data;
 }
 
+/** Slugs are globally unique; suffix custom ones with the org so tenants never collide. */
+function customFrameworkSlug(orgId: string, name: string) {
+  const base = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'framework';
+  return `${base}-${orgId.slice(0, 8)}`;
+}
+
 export async function cloneFramework(orgId: string, sourceId: string, newName: string) {
   const { data: src, error: sErr } = await supabase.from('frameworks').select('*').eq('id', sourceId).single();
   if (sErr) throw sErr;
   const { data: cloned, error: cErr } = await supabase.from('frameworks').insert({
-    name: newName.trim(), category: src?.category ?? 'Custom', version: src?.version ?? '1.0', description: src?.description ?? ''
+    name: newName.trim(), slug: customFrameworkSlug(orgId, newName), category: src?.category ?? 'Custom',
+    version: src?.version ?? '1.0', description: src?.description ?? '', is_demo: false, owner_organization_id: orgId,
   }).select().single();
   if (cErr) throw cErr;
   if (cloned?.id) {

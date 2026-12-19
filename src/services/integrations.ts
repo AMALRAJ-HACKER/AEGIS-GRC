@@ -124,9 +124,8 @@ export async function createConnection(
   orgId: string,
   userId: string,
   payload: {
-    source: 'github' | 'aws_snapshot';
+    source: 'github';
     github?: { owner: string; repo: string; org?: string; token?: string };
-    awsSnapshot?: unknown;
   },
 ) {
   return runComplianceCheckScan({
@@ -134,7 +133,6 @@ export async function createConnection(
     userId,
     source: payload.source,
     github: payload.github,
-    awsSnapshot: payload.awsSnapshot,
   });
 }
 

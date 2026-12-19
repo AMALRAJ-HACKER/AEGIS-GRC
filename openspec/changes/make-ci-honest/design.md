@@ -16,6 +16,8 @@ Web: `.github/workflows/ci.yml` (typecheck → lint, unit tests, audit → build
 2. **Summary built from `needs.*.result`.** The summary job runs `if: always()` so it also reports failures.
 3. **Lint errors block, warnings don't.** `eslint` already exits non-zero only on errors.
 
+4. **Findings at implementation (2026-12-19).** `npm audit fix` (non-breaking) cleared the cross-spawn, typescript-eslint, minimatch and semver advisories. The rest need major upgrades (react-router-dom 7, vite 8, vitest 5). They were triaged into the allowlist, expiring 2027-01-31. The dev server was set to `host: true` (network-exposed) while vite has a critical dev-server RCE advisory. It now binds localhost unless `VITE_DEV_HOST` is set.
+
 ## Risks / Trade-offs
 
 - [An existing high advisory turns CI red immediately] → Run the gate locally first and add any real, triaged advisories to the allowlist with a 30-day expiry.
