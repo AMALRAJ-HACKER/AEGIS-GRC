@@ -34,6 +34,6 @@ When server-side collection is unavailable, a scan the user starts SHALL fail wi
 ### Requirement: Pasted configuration is treated as manual evidence
 The product SHALL NOT evaluate user-pasted cloud configuration as automated evidence. A configuration export a customer wants to share SHALL be uploaded as manual evidence and go through review.
 
-#### Scenario: Settings offers no paste-to-scan
-- **WHEN** an admin opens the new connection dialog in Settings
-- **THEN** there is no option to paste an AWS snapshot for automated checks
+#### Scenario: Admin pastes an AWS snapshot in Settings
+- **WHEN** an admin pastes AWS snapshot JSON in the new connection dialog and submits it
+- **THEN** it is stored as a manual evidence file with status pending, no check results are created, and the admin is told it counts once a reviewer approves it

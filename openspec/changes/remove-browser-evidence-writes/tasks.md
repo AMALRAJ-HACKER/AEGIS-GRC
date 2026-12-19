@@ -8,7 +8,7 @@
 ## 2. Web client
 
 - [x] 2.1 Remove the browser fallback and `persistScanOutput` from `src/services/checkEngine.ts`, and surface the edge error. Verify with a vitest unit test in which a failed edge call throws and performs no inserts
-- [x] 2.2 Remove the AWS snapshot paste source from `src/pages/SettingsPage.tsx`. Verify with `npm run typecheck` and the Settings dialog showing GitHub only
+- [x] 2.2 Keep the Settings dialog unchanged, and route the AWS snapshot paste to `submitAwsSnapshotForReview` (manual evidence, pending). Verify with `src/services/integrations.test.ts`, and confirm with a git diff that the Settings JSX matches the previous version
 - [x] 2.3 Run `npm test` and `npm run typecheck` in the web repo; both pass
 
 ## Workflow follow-up

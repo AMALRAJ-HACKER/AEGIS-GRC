@@ -135,6 +135,56 @@ export async function fetchEvidenceChecks(orgId: string, evidenceId: string, che
   }));
 }
 
+/** Example snapshot that pre-fills the Settings dialog. Never evaluated as automated evidence. */
+export const SAMPLE_AWS_PASS_SNAPSHOT = {
+  accountId: '123456789012',
+  region: 'ap-south-1',
+  snapshotCapturedAt: new Date().toISOString(),
+  iam: {
+    accountSummary: { AccountMFAEnabled: 1 },
+    users: [
+      { userName: 'sec-admin', hasConsoleAccess: true, mfaEnabled: true },
+      { userName: 'ci-bot', hasConsoleAccess: false, mfaEnabled: false },
+    ],
+    accessKeys: [
+      {
+        accessKeyId: 'AKIAEXAMPLE001',
+        status: 'Active',
+        createDate: new Date(Date.now() - 15 * 86400000).toISOString(),
+      },
+    ],
+  },
+  s3: {
+    buckets: [
+      {
+        name: 'aegis-prod-audit-logs',
+        defaultEncryptionEnabled: true,
+        publicAccessBlock: {
+          BlockPublicAcls: true,
+          IgnorePublicAcls: true,
+          BlockPublicPolicy: true,
+          RestrictPublicBuckets: true,
+        },
+      },
+    ],
+  },
+  cloudtrail: {
+    trails: [
+      { name: 'org-trail', isMultiRegionTrail: true, isLogging: true },
+    ],
+  },
+  encryption: { ebsDefaultEncryptionEnabled: true },
+  ec2: {
+    securityGroups: [
+      {
+        groupId: 'sg-0123456789abcdef0',
+        groupName: 'app-https-only',
+        ingressRules: [{ ipProtocol: 'tcp', fromPort: 443, toPort: 443, cidrs: ['0.0.0.0/0'] }],
+      },
+    ],
+  },
+};
+
 /** Raised when the server-side collector cannot run a scan. Nothing is recorded. */
 export class ScanUnavailableError extends Error {
   constructor(reason: string) {

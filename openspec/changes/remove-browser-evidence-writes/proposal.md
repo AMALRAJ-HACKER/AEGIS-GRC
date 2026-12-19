@@ -14,7 +14,7 @@ An auditor who learns that one user can produce "automated" evidence from their 
 
 - **Database (mobile, migration `0029_server_only_automated_evidence.sql`)**: when a signed-in user (not the service role) inserts evidence, the source must be `manual` and the status is forced to `pending`. Anything else is refused with a clear message.
 - **Web**: remove the browser fallback and `persistScanOutput`. When the edge function is unavailable, the scan fails with an actionable error and writes nothing.
-- **Web Settings**: remove the "paste AWS snapshot" source. AWS scanning goes through the server-side read-only role connection (`aws-audit` edge function). A customer who wants to share a configuration export uploads it as manual evidence, which goes to human review.
+- **Web Settings**: the "paste AWS snapshot" option stays exactly as it looks today (the owner asked on 2026-12-19 for no UI changes). Submitting it now stores the JSON as a manual evidence file awaiting review, instead of evaluating it in the browser into approved evidence. Automated AWS scanning goes through the server-side read-only role connection (`aws-audit` edge function).
 - The browser rule engine (`src/lib/checkEngine`) stays for unit tests and the simulator's "what-if" previews, which never persist anything.
 
 ## Capabilities
@@ -28,5 +28,5 @@ An auditor who learns that one user can produce "automated" evidence from their 
 ## Impact
 
 - Repos: mobile (migration), web (checkEngine.ts, SettingsPage.tsx, tests).
-- **BREAKING**: AWS snapshot paste is removed from the web Settings page.
+- **Behaviour change (no UI change)**: a pasted AWS snapshot no longer produces pass/fail results. It becomes evidence for a reviewer to approve.
 - Ships together with `fix-rls-tenant-isolation`, which removes client `check_results` inserts.
