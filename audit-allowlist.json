@@ -1,0 +1,6 @@
+{
+  "_comment": "Accepted high/critical npm advisories. Each entry needs an id (npm advisory source id), a reason and an expiry (YYYY-MM-DD). Expired entries stop suppressing. Triaged 2026-12-19 for OpenSpec change make-ci-honest; all need a major upgrade tracked in the roadmap. Vite/vitest entries removed 2026-12-20 after upgrading to vite 8 and vitest 5.",
+  "accepted": [
+    { "id": "1251043", "package": "react-router", "reason": "ReDoS in matchPath trailing-slash handling. Client-side only: route patterns are ours, and a slow match affects only the user's own tab. Fix needs react-router-dom 7 (major). Upgrade planned in Phase 1.", "expires": "2027-01-31" }
+  ]
+}

@@ -20,6 +20,7 @@ import {
   createConnection,
   fetchCheckResultsForOrg,
   runComplianceCheckScan,
+  submitAwsSnapshotForReview,
   type ConnectorTarget,
 } from '@/services/integrations';
 import { SAMPLE_AWS_PASS_SNAPSHOT, type StoredCheckResult } from '@/services/checkEngine';
@@ -152,15 +153,20 @@ export function SettingsPage() {
         } catch {
           throw new Error('Paste a valid AWS snapshot JSON object.');
         }
-        return createConnection(orgId, userId, {
-          source: 'aws_snapshot',
-          awsSnapshot: parsed,
-        });
+        // Pasted JSON is customer-supplied: it becomes manual evidence awaiting review,
+        // never approved automated evidence (OpenSpec: evidence-integrity).
+        return submitAwsSnapshotForReview(orgId, userId, parsed);
       }
       throw new Error(`Unsupported connector source "${selectedSource}".`);
     },
     onSuccess: (res) => {
       setGhToken(''); // Transient token discarded immediately after scan
+      if ('kind' in res) {
+        setScanNotice(`${res.title} saved as evidence awaiting review. It counts toward readiness once a reviewer approves it.`);
+        setShowConnect(false);
+        queryClient.invalidateQueries({ queryKey: ['evidence', orgId] });
+        return;
+      }
       const passCount = res.results.filter((x) => x.result === 'pass').length;
       const failCount = res.results.filter((x) => x.result === 'fail').length;
       const unknownCount = res.results.filter((x) => x.result === 'unknown').length;

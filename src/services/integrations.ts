@@ -5,6 +5,7 @@ import {
   type ControlsCheckRow,
   type StoredCheckResult,
 } from '@/services/checkEngine';
+import { uploadEvidence } from '@/services/api';
 
 export interface ConnectorCatalogEntry {
   id: string;
@@ -124,9 +125,8 @@ export async function createConnection(
   orgId: string,
   userId: string,
   payload: {
-    source: 'github' | 'aws_snapshot';
+    source: 'github';
     github?: { owner: string; repo: string; org?: string; token?: string };
-    awsSnapshot?: unknown;
   },
 ) {
   return runComplianceCheckScan({
@@ -134,8 +134,40 @@ export async function createConnection(
     userId,
     source: payload.source,
     github: payload.github,
-    awsSnapshot: payload.awsSnapshot,
   });
+}
+
+export interface SnapshotSubmittedForReview {
+  kind: 'submitted_for_review';
+  evidenceId: string;
+  title: string;
+}
+
+/**
+ * A pasted AWS snapshot is customer-supplied, so it is never evaluated as
+ * automated evidence (OpenSpec: evidence-integrity). It is stored as a manual
+ * evidence file that starts pending and counts only after a reviewer approves it.
+ */
+export async function submitAwsSnapshotForReview(
+  orgId: string,
+  userId: string,
+  snapshot: unknown,
+): Promise<SnapshotSubmittedForReview> {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    throw new Error('Paste a valid AWS snapshot JSON object.');
+  }
+  const account = String((snapshot as { accountId?: unknown }).accountId ?? '').trim() || 'unknown-account';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const text = JSON.stringify(snapshot, null, 2);
+  const blob = new Blob([text], { type: 'text/plain' });
+  const title = `AWS configuration snapshot: ${account} (${stamp})`;
+  const row = await uploadEvidence(
+    orgId,
+    userId,
+    { blob, name: `aws-snapshot-${account.replace(/[^a-zA-Z0-9-]/g, '_')}-${stamp}.json`, mimeType: 'text/plain', size: blob.size },
+    { title, description: 'Pasted in Settings by a user. Not machine-collected: a reviewer must approve it before it counts.' },
+  );
+  return { kind: 'submitted_for_review', evidenceId: row.id, title };
 }
 
 export { fetchCheckResultsForOrg, runComplianceCheckScan };

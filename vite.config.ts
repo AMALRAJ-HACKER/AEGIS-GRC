@@ -9,6 +9,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // Listen on all interfaces so the Network URL works from the host machine.
+    // Safe since vite 8 (dev-server RCE advisory 1253286 is fixed).
     host: true,
   },
 });

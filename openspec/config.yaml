@@ -1,0 +1,25 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  AEGIS GRC is an India-first compliance SaaS (competing with Vanta, Drata, Sprinto, Scrut).
+  Two clients share ONE Supabase backend:
+    - web: AMALRAJ-HACKER/AEGIS-GRC (this repo, Vite + React). OpenSpec lives here.
+    - mobile: AMALRAJ-HACKER/AEGIS-GRC-MOBILE (local path ../aegis-grc-opencode, Expo).
+  The mobile repo's supabase/ directory is the single source of truth for migrations and
+  edge functions. Number new migrations 0028+ and put them ONLY in the mobile repo.
+  Core frameworks are SOC 2, DPDP Act 2023 and CERT-In Directions 2022; others stay "preview".
+  Trust is the product: evidence that counts toward readiness must be produced server-side
+  or approved by a human reviewer; tenants must never read or write each other's data.
+  Never apply migrations to a live Supabase project, rotate keys, or merge to main without
+  explicit approval from the owner.
+
+rules:
+  proposal:
+    - State which repo(s) each change touches (web, mobile, or both)
+    - State the customer problem or buying objection the change removes
+  design:
+    - Any database change must say whether it is safe to re-run and how to roll it back
+  tasks:
+    - Database tasks name the migration file in the mobile repo
+    - Never include a task that applies changes to a live database; list it under Workflow follow-up

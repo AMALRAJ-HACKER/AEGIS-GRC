@@ -1,4 +1,4 @@
-import { evaluateDomain, type DomainCheckId } from '../../../supabase/functions/_shared/domainAudit';
+import { evaluateDomain, type DomainCheckId } from '@/vendor/aegis-checks/domainAudit';
 import { evaluateGitHubSecurity, type GitHubSecurityCheckId } from './githubSecurity';
 import type { ControlCheckDefinition } from './types';
 import { crosswalkFor, indiaLabel } from './crosswalk';
